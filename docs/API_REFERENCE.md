@@ -74,6 +74,20 @@ current_selection(self)
 move_selected(self, ticket, x, y)
 ```
 
+## scapi.addon_placement
+
+[Source](../scapi/addon_placement.py)
+
+### AddonPlacementSearch
+
+```python
+__init__(self)
+```
+
+```python
+scan(self, terrain, target, center, preview_at, is_current)
+```
+
 ## scapi.automatic_information
 
 [Source](../scapi/automatic_information.py)
@@ -676,6 +690,28 @@ string(self, address)
 ```
 
 ```python
+read_button_cost(reader, delta, category, argument, owner=None)
+```
+
+Read the 1.05 displayed button cost, or None when it has none.
+
+Category 1 (train) and 5 (build) use the loaded unit cost tables; category 2
+adds the current completed upgrade level to the upgrade cost; category 4 is
+tech data; category 3 is the loaded energy table. Zero fields are omitted,
+matching the renderer at 4A22BC. Disabled buttons clear all cost fields in
+the native tooltip builder, so callers must only use this while enabled.
+
+```python
+read_button_disabled_text(text, reader, delta, record, category, argument, owner=None)
+```
+
+Resolve the disabled requirement string exactly as 4A1E3C does.
+
+The requirement is a plain stat_txt string at table+offset (no two-byte
+command-button header). Category 2 adds the completed upgrade level to the
+requirement id before resolving it. Text-budget exhaustion propagates.
+
+```python
 read_own_card(reader, state, text)
 ```
 
@@ -718,7 +754,7 @@ ack_reference_notices(self, identities)
 Only the durable host outbox may release this source queue.
 
 ```python
-reference_read(self, *, token=None, cursor=None, limit=32)
+reference_read(self, *, token=None, cursor=None, name=None, limit=32)
 ```
 
 ```python
@@ -890,6 +926,28 @@ build_options(self, kind, current=None, learn=False)
 ```
 
 Current mission permission wins; older learned lists remain historical.
+
+```python
+observe_unit_capabilities(self, kind, *, name=None, card=None, build_options=None, work_progress=None)
+```
+
+Persist one current-mission capability card without transient flags.
+
+```python
+has_current_scope_unit_capabilities(self, kind)
+```
+
+```python
+has_historical_nonempty_unit_capabilities(self, kind)
+```
+
+```python
+unit_capabilities(self, kind)
+```
+
+```python
+all_unit_capabilities(self)
+```
 
 ```python
 queue_observation(self, sequence, payload)
@@ -1137,7 +1195,7 @@ selected_own_values(reader, game_base, pointer, kind, selected)
 [Source](../scapi/stage4.py)
 
 ```python
-selected_panel_result(reply, knowledge=None, card=None, profiles=None, weapon_names=None, weapon_evidence=None, reused_weapons=None, commit=True, incomplete_building=False, status_text=None)
+selected_panel_result(reply, knowledge=None, card=None, profiles=None, weapon_names=None, weapon_evidence=None, reused_weapons=None, commit=True, incomplete_building=False, status_text=None, work_progress=None)
 ```
 
 ### Stage4
@@ -1226,6 +1284,12 @@ count: int
 cargo_generation: int
 slot: int
 ```
+
+```python
+action_result(reply)
+```
+
+Project native outcomes; a second pending reply stays a clean rejection.
 
 ### Stage5
 
@@ -1739,10 +1803,15 @@ close(self)
 ```
 
 ```python
-reference_read(self, *, tip_id=None, cursor=None, limit=32)
+reference_read(self, *, tip_id=None, query=None, cursor=None, limit=32)
 ```
 
 Only Tips already lawfully offered to this profile are readable.
+
+``query`` searches offered Tips only (never ``tips_reference_v1``
+rows that were not offered), case-insensitively. The complete query
+matches as a substring of id/text/unit or button names, or every
+whitespace-separated token matches at least one of those fields.
 
 ```python
 bind_panel_scope(self, scope)

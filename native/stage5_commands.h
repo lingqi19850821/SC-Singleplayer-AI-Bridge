@@ -231,16 +231,28 @@ static ScapiButton *stage5_find_handler(DWORD a,DWORD b) {
         (stage5_buttons[i].handler==a || (b && stage5_buttons[i].handler==b)))return &stage5_buttons[i];
     return NULL;
 }
+static int stage5_button_cancels_target(DWORD handler) {
+    /* Verified 1.05 target/placement ESC callbacks: 0x4a17c0 cancels mode 2
+       order targeting and 0x4a17d0 cancels mode 3 building placement. No other
+       card callback may run while a target/placement click is pending. */
+    return handler==0x4a17c0u || handler==0x4a17d0u;
+}
 static DWORD stage5_press(ScapiButton *button) {
     DWORD result,q,menu=U16(0x68c9bc),old_mode=stage5_mode();BYTE *actor=NULL;
 #ifdef SCAPI_BUILD_QUEUE_DIAGNOSTIC
     BYTE probe_old_shift;
 #endif
     if(!button || !button->slot || !button->enabled)return SC_COMMAND_UNAVAILABLE;
-    /* Initiating train/morph/research/upgrade work needs the actor on screen
+    /* A live target/placement click owns the next native UI action. Only the
+       Cancel callback is allowed through so the agent can always leave it. */
+    if(stage5_mode() && !stage5_button_cancels_target(button->handler))
+        return SC_PENDING_TARGET;
+    /* Initiating train/morph/research/upgrade work needs the actor HUD-visible
        at execution, even if a still-current button ticket was issued earlier.
-       The native consumers may act on multiple actual selected units, so all
-       selected actors must pass; Move/ordinary orders retain their own rules. */
+       A selected card remains operable while the camera looks elsewhere; only
+       a hidden/cloaked actor is rejected. The native consumers may act on
+       multiple actual selected units, so all selected actors must pass.
+       Move/ordinary orders retain their own screen-coordinate rules. */
     if(button->handler==0x47a840 || button->handler==0x47a9a0 ||
        button->handler==0x47ae70 || button->handler==0x47adf0 ||
        button->handler==0x47a9d0 || button->handler==0x47ad50) {
@@ -248,7 +260,7 @@ static DWORD stage5_press(ScapiButton *button) {
         result=stage5_owned_selection(0,NULL);if(result)return result;
         for(i=0;i<12;++i) {
             BYTE *selected=((BYTE**)AT(0x684940))[i];
-            if(selected && !panel_visible(selected))return SC_NOT_ON_SCREEN;
+            if(selected && !panel_hud_visible(selected))return SC_NOT_ON_SCREEN;
         }
     }
     /* Existing building actors can also start addon/build work through the
@@ -261,7 +273,7 @@ static DWORD stage5_press(ScapiButton *button) {
             BYTE *selected=((BYTE**)AT(0x684940))[i];DWORD kind;
             if(!selected)continue;
             kind=*(WORD*)(selected+0x64);
-            if(kind<228 && (U32(0x6b0358+4*kind)&1u) && !panel_visible(selected))
+            if(kind<228 && (U32(0x6b0358+4*kind)&1u) && !panel_hud_visible(selected))
                 return SC_NOT_ON_SCREEN;
         }
     }
@@ -273,7 +285,7 @@ static DWORD stage5_press(ScapiButton *button) {
 #ifdef SCAPI_BUILD_QUEUE_DIAGNOSTIC
        && button->handler!=0x47ad80 && button->handler!=0x47adc0
 #endif
-       )return SC_COMMAND_UNAVAILABLE;
+       )return SC_QUEUE_NOT_SUPPORTED;
     if(button->handler==0x47a770) {
         DWORD kind;
         if(stage5_mode())return SC_PENDING_TARGET;
@@ -281,7 +293,7 @@ static DWORD stage5_press(ScapiButton *button) {
         if(*(BYTE**)AT(0x68d2f8)!=actor)return SC_STALE_SELECTION;
         kind=*(WORD*)(actor+0x64);
         if(kind<131 || kind>133)return SC_INCOMPATIBLE_STATE;
-        if(!panel_visible(actor))return SC_NOT_ON_SCREEN;
+        if(!panel_hud_visible(actor))return SC_NOT_ON_SCREEN;
     }
     if(button->handler==0x47a8d0 && button->slot==9) {
         result=stage5_owned_selection(1,&actor);if(result)return result;

@@ -41,19 +41,48 @@ class TipsRuntime:
         if self._owns:
             self.db.close()
 
-    def reference_read(self, *, tip_id=None, cursor=None, limit=32):
-        """Only Tips already lawfully offered to this profile are readable."""
+    def reference_read(self, *, tip_id=None, query=None, cursor=None, limit=32):
+        """Only Tips already lawfully offered to this profile are readable.
+
+        ``query`` searches offered Tips only (never ``tips_reference_v1``
+        rows that were not offered), case-insensitively. The complete query
+        matches as a substring of id/text/unit or button names, or every
+        whitespace-separated token matches at least one of those fields.
+        """
         if tip_id is not None:
+            if query is not None:
+                return {'status':'rejected','reason':'invalid_reference_arguments','source':'tips'}
             row=self.db.execute('SELECT r.payload FROM tips_reference_v1 r JOIN tips_delivery_v1 d '
                 'ON d.tip_id=r.tip_id WHERE d.profile=? AND r.tip_id=?',(self.profile,tip_id)).fetchone()
             return ({'status':'ok','source':'tips','entry':json.loads(row[0])} if row else
                     {'status':'not_learned','source':'tips','tip_id':tip_id})
+        if query is not None:
+            if not isinstance(query,str) or not query.strip() or cursor is not None:
+                return {'status':'rejected','reason':'invalid_reference_arguments','source':'tips'}
+            rows=self.db.execute('SELECT r.tip_id, r.payload FROM tips_reference_v1 r '
+                'JOIN tips_delivery_v1 d ON d.tip_id=r.tip_id WHERE d.profile=? ORDER BY r.tip_id',
+                (self.profile,)).fetchall()
+            folded=query.strip().casefold();tokens=folded.split();matched=[]
+            for offered_id,payload in rows:
+                tip=json.loads(payload)
+                fields=[offered_id,str(tip.get('text',''))]
+                fields+=[str(name) for name in tip.get('unit_names') or () if isinstance(name,str)]
+                fields+=[str(name) for name in tip.get('button_names') or () if isinstance(name,str)]
+                fields=[field.casefold() for field in fields]
+                if (any(folded in field for field in fields)
+                        or all(any(token in field for field in fields) for token in tokens)):
+                    matched.append({'id':offered_id,'text':tip.get('text')})
+            return {'status':'ok','source':'tips','query':query,
+                    'tip_ids':[item['id'] for item in matched],'tips':matched}
         if cursor is not None and not self.db.execute('SELECT 1 FROM tips_delivery_v1 WHERE profile=? AND tip_id=?',
                                                      (self.profile,cursor)).fetchone():
             return {'status':'rejected','reason':'invalid_reference_cursor','source':'tips'}
-        rows=self.db.execute('SELECT tip_id FROM tips_delivery_v1 WHERE profile=? AND tip_id>? ORDER BY tip_id LIMIT ?',
+        rows=self.db.execute('SELECT d.tip_id, r.payload FROM tips_delivery_v1 d JOIN tips_reference_v1 r '
+                             'ON r.tip_id=d.tip_id WHERE d.profile=? AND d.tip_id>? ORDER BY d.tip_id LIMIT ?',
                              (self.profile,cursor or '',limit+1)).fetchall()
-        return {'status':'ok','source':'tips','entries':[{'tip_id':row[0]} for row in rows[:limit]],
+        page=rows[:limit]
+        return {'status':'ok','source':'tips','entries':[{'tip_id':row[0]} for row in page],
+                'tips':[{'id':row[0],'text':json.loads(row[1]).get('text')} for row in page],
                 'next_cursor':rows[limit-1][0] if len(rows)>limit else None}
 
     def bind_panel_scope(self, scope):

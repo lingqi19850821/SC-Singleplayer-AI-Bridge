@@ -8,9 +8,10 @@ from dataclasses import asdict,dataclass
 from pathlib import Path
 import struct
 import time
-from .actions import SelectionTicket,action_result
+from .actions import SelectionTicket,action_result as _action_result
 from .stage4 import Stage4,LARVA_TYPE,_needs_learning
-from .panel_card import PanelText,TextBudgetRequired,BASIC_ACTIONS
+from .panel_card import (PanelText,TextBudgetRequired,BASIC_ACTIONS,
+                         read_button_cost,read_button_disabled_text)
 from tools.stage5_client import Client,State
 from .view_bookmarks import BookmarkStore,validate_save
 from .building_source import BuildingSource
@@ -60,6 +61,10 @@ class CargoTicket:
 
 BUTTON_BYTES=32
 PHASES={0:'ready',2:'targeting',3:'placing',4:'enqueued'}
+CANCEL_BUTTON_NAMES=frozenset(('cancel',))
+# Verified 1.05 target/placement ESC callbacks. If a current card exposes one,
+# keep its loaded label public without treating it as a learned skill.
+CANCEL_BUTTON_HANDLERS=frozenset((0x4a17c0,0x4a17d0))
 SKILL_CALLBACKS={0x47a9f0,0x47acf0,0x47aff0,0x47b000,0x47b0a0,0x47b0b0}
 # Native build placement callbacks (stage5_auto_panel.h build domain). Their
 # presence on the live card is the open build submenu; the 4A17F0 opener alone
@@ -76,8 +81,22 @@ S5_OWN_LOADED=32
 def _selection(ticket):
     return SelectionTicket(**{key:getattr(ticket,key) for key in SelectionTicket.__dataclass_fields__})
 
+def action_result(reply):
+    """Project native outcomes; a second pending reply stays a clean rejection."""
+    if isinstance(reply,dict) and reply.get('result')=='observation_pending':
+        return {'status':'rejected','reason':'observation_pending',
+                'command_sent':False,'automatic_retry':False}
+    return _action_result(reply)
+
 class Stage5(Stage4):
     client_factory=Client
+
+    def _request(self,op,x,y,epoch,selection=None,**kwargs):
+        # Stage4 drains any completed automatic panel and resubmits this
+        # definite unexecuted action at most once. A second pending reply is
+        # not submitted again; action_result turns it into an explicit
+        # command_sent=false rejection instead of a key/observation claim.
+        return super()._request(op,x,y,epoch,selection,**kwargs)
 
     def drain_observations(self,*,encoding='cp1252'):
         """Host-only serial drain; completed legal learning commits before ack.
@@ -442,6 +461,8 @@ class Stage5(Stage4):
                          knowledge_mode=knowledge_mode)
         self._group_card_dwell=None
         self._learned_group_card=None
+        self._pending_target_meta=None
+        self._card_button_names={}
         self._bookmarks=None
         self._building_source=None
         self._building_memory=None
@@ -638,7 +659,7 @@ class Stage5(Stage4):
             'build_options':'After the detail interval, build_options contains this mission-permitted building labels reachable in the actual selected own actor loaded button-set submenu graph. availability=allowed_in_mission does not assert current resources or prerequisites. build_options_status=unsupported_loaded_buttonset explicitly marks an unsupported graph; no partial list is presented as complete. Discovery does not open or mutate real menus. Current enabled flags and actionable button tickets come from the actual current command card.',
             'skills':'Legally learned skill names are reused on current own group or offscreen command cards only when the actual loaded label matches knowledge for a selected member type. New names and costs require legal detailed learning. Current enabled state is distinct from learned cost/name knowledge.',
             'progress':'A lawful selected own panel can report work_progress.percent from its actual visible progress bar after the detail interval. It has no remaining-time estimate. Offscreen own work exposes verified project/queue names, never hidden progress or timers.',
-            'selection':'Actual native selection has at most twelve members. Its ticket remains valid across camera movement when selection identity is unchanged. Orders require own actors; targets obey current viewport/minimap conditions. Starting production, research, upgrades or construction requires the actual actors on screen.',
+            'selection':'Actual native selection has at most twelve members. Its ticket remains valid across camera movement when selection identity is unchanged. Orders require own actors; targets obey current viewport/minimap conditions. HUD activate_button train/research/upgrade/skill/Addon-mode initiation requires the actual own unit or building currently selected; the camera need not be over it. select_at/select_box and ground target clicks still require target coordinates inside the current viewport.',
             'budget':'Camera, selection and native commands/cancellations share the configured action interval, at least 334ms and at most three operations per second. Automatic information and learning consume no game action. Sequential cancellation charges each actual entry.',
             'terrain':'Terrain uses world pixels, 32-pixel tiles and 8-pixel walk cells. Geometry, current occupancy and last-observed fog state have distinct evidence and timestamps. Unknown remains unknown. Height levels and terrain categories are separate. Walkability is not a route or unit-clearance guarantee.',
             'placement':'Preview exists only during a real pending placement and describes main/Addon footprints plus engine_click_point. valid describes buildability, not route clearance. Explored-fog valid=null/can_issue_target=true leaves dynamic revalidation to native arrival. Unexplored or UI-obscured placement remains unavailable.',
@@ -783,23 +804,60 @@ class Stage5(Stage4):
         # loaded strings; no mutable node/passenger pointer becomes public.
         text=PanelText(self._client.reader,text_budget_bytes,encoding);buttons=[]
         queue=[];placement_button=False;skill_items=[];basic_items=[]
+        tooltip_rows=[];button_names={}
+        delta=state['game_base']-0x400000
+        owner=None;owner_loaded=False
         try:
             for row in struct.iter_unpack('<8I',raw):
                 slot,enabled,handler,argument,label,category,node,record=row
                 if not slot:continue
+                if category>5:raise RuntimeError('invalid native command category')
                 if handler in BUILD_PLACEMENT_HANDLERS:placement_button=True
                 item={'slot':slot,'enabled':bool(enabled),'button':asdict(ButtonTicket(
                     **asdict(ticket),card_generation=state['command_generation'],slot=slot))}
-                skill=category==3 or (category==0 and handler not in BASIC_ACTIONS)
+                skill=(category==3 or
+                       (category==0 and handler not in BASIC_ACTIONS
+                        and handler not in CANCEL_BUTTON_HANDLERS))
                 if skill:
                     candidate=text.string(label)
                     skill_items.append((slot,candidate))
                     if self._knowledge.known_skill_name(member_types,slot,candidate):item['name']=candidate
                 else:
-                    label_name=text.string(label)
-                    basic_items.append((slot,label_name))
-                    item['name']=label_name
+                    candidate=text.string(label)
+                    if (category==0 and
+                            (handler in BASIC_ACTIONS or
+                             handler in CANCEL_BUTTON_HANDLERS)):
+                        basic_items.append((slot,candidate))
+                    item['name']=candidate
+                if 'name' in item:button_names[slot]=item['name']
                 buttons.append(item)
+                tooltip_rows.append((item,slot,category,argument,node,record))
+            # Loaded tooltip fields are optional to a sparse synthetic reader but
+            # never optional on the real card. Any successful read is still under
+            # the same publication guard checked below.
+            for item,slot,category,argument,node,record in tooltip_rows:
+                if not node or not record:continue
+                try:node_flags=struct.unpack(
+                    '<I',self._client.reader.read(node+0x18,4))[0]
+                except Exception:continue
+                if category==2 and not owner_loaded:
+                    owner=state.get('panel_owner')
+                    if type(owner) is not int or not 0<=owner<12:
+                        try:owner=struct.unpack(
+                            '<I',self._client.reader.read(0x4f30c0+delta,4))[0]
+                        except Exception:owner=None
+                    owner_loaded=True
+                try:
+                    if item['enabled'] and not node_flags&2:
+                        cost=read_button_cost(self._client.reader,delta,category,
+                                              argument,owner)
+                        if cost:item['cost']=cost
+                    elif node_flags&2:
+                        disabled=read_button_disabled_text(
+                            text,self._client.reader,delta,record,category,argument,owner)
+                        if disabled:item['disabled_text']=disabled
+                except TextBudgetRequired:raise
+                except Exception:pass
             for i in range(state['queue_count']):
                 kind=state[f'queue_type{i}']
                 if not 0<=kind<228:raise RuntimeError('invalid native production type')
@@ -835,15 +893,87 @@ class Stage5(Stage4):
             build_submenu=(menu is not None and menu not in member_types)
         self._observe_group_command_card(state,member_types,member_stamp,
                                          skill_items,basic_items,buttons)
-        return {'status':'observed','buttons':buttons,'mode':PHASES.get(state['command_phase'],'ready'),
+        cache=getattr(self,'_card_button_names',None)
+        if cache is None:
+            cache={};self._card_button_names=cache
+        cache[(state['epoch'],state['selection_generation'],
+               state['command_generation'])]=button_names
+        while len(cache)>32:cache.pop(next(iter(cache)))
+        result={'status':'observed','buttons':buttons,
+                'mode':PHASES.get(state['command_phase'],'ready'),
                 'build_submenu':build_submenu,
                 'cargo':cargo,'production_queue':queue,'production':asdict(ProductionTicket(
                     **asdict(ticket),queue_generation=state['queue_serial']))}
+        pending=getattr(self,'_pending_target_meta',None)
+        if result['mode'] in ('targeting','placing'):
+            result['target_action']='target_at'
+            if (pending and pending[0] is not None
+                    and pending[0]==state.get('target_serial') and pending[2]):
+                result['pending_button_name']=pending[2]
+            elif pending is not None:
+                self._pending_target_meta=None
+        else:
+            self._pending_target_meta=None
+        return result
+
+    def _cached_button_name(self,button):
+        cache=getattr(self,'_card_button_names',None)
+        if not isinstance(cache,dict):return None
+        names=cache.get((button.epoch,button.generation,button.card_generation))
+        return names.get(button.slot) if isinstance(names,dict) else None
+
+    @staticmethod
+    def _is_cancel_button_name(name):
+        return isinstance(name,str) and name.strip().casefold() in CANCEL_BUTTON_NAMES
+
+    def _clear_stale_pending_target_meta(self,state=None):
+        """Drop local target metadata once native mode/target serial is gone."""
+        pending=getattr(self,'_pending_target_meta',None)
+        if pending is None:return
+        if state is None:
+            peek=getattr(getattr(self,'_client',None),'peek',None)
+            if not callable(peek):return
+            try:state=peek()
+            except Exception:return
+        if (not isinstance(state,dict) or
+                state.get('command_phase') not in (2,3) or
+                pending[0]!=state.get('target_serial')):
+            self._pending_target_meta=None
 
     @staticmethod
     def _queue_flag(queued):
         if type(queued) is not bool:raise ValueError('queued must be boolean')
         return int(queued)
+
+    def _error_line_snapshot(self):
+        """Private (expiry,text) of the native on-screen error line, or None.
+
+        Synthetic readers commonly map only the card/game tables; an unmapped
+        or short error-line region is simply unavailable evidence, never a
+        reason to fail an otherwise valid command result.
+        """
+        try:
+            state=self._client.peek()
+            delta=state['game_base']-0x400000
+            reader=self._client.reader
+            expiry=struct.unpack('<I',reader.read(0x64f148+delta,4))[0]
+            raw=reader.read(0x64f038+delta,218)
+            end=raw.find(b'\0')
+            if end>=0:raw=raw[:end]
+            text=bytes(b for b in raw if b>=32 or b in (9,10)).decode(
+                'cp1252',errors='replace')
+            return expiry,text
+        except Exception:return None
+
+    @staticmethod
+    def _attach_error_text(result,before,after):
+        if (isinstance(result,dict) and result.get('status')=='rejected'
+                and result.get('reason')=='not_applied'
+                and before is not None and after is not None
+                and after[0] not in (0,None) and after[0]!=before[0]
+                and after[1]):
+            result=dict(result);result['error_text']=after[1]
+        return result
 
     def activate_button(self,button,*,queued=False):
         """Use a current train/research/upgrade/build/skill/menu button.
@@ -854,18 +984,36 @@ class Stage5(Stage4):
         flag=self._queue_flag(queued)
         if not self._typed_ticket(button,ButtonTicket):return {'status':'rejected','reason':'different_process'}
         if not 1<=button.slot<=9:raise ValueError('button slot must be 1..9')
+        name=self._cached_button_name(button)
+        # A natively exited mode must never leave a local blocker behind. This
+        # is advisory cleanup only; the native command decides from live mode.
+        self._clear_stale_pending_target_meta()
         ticket=_selection(button)
+        before_error=self._error_line_snapshot()
         reply=self._request('command-button',0,0,ticket.epoch,ticket.generation,
                             extra={'command_slot':button.slot,'expected_command_generation':button.card_generation,
                                    'queued_order':flag})
+        after_error=self._error_line_snapshot()
         result=self._result(reply,ticket)
+        if result.get('status')=='rejected' and result.get('reason')=='pending_target':
+            result=dict(result);result['reason']='target_mode_not_cancelled'
         if reply and reply['result']=='ok':
             state=reply['developer_after']
             if (state.get('selection_generation',ticket.generation)!=ticket.generation and
                     0<state.get('selection_count',0)<=12):
                 result['selection']=asdict(SelectionTicket(self._pid,self._creation,state['epoch'],
                     state['selection_generation'],state['selection_count']))
-        return result
+        if result.get('status')=='target_required':
+            result=dict(result);result['target_action']='target_at'
+            target=result.get('target') or {}
+            self._pending_target_meta=(target.get('target_generation'),button.slot,name)
+            if name:result['pending_button_name']=name
+        elif result.get('reason')!='target_mode_not_cancelled':
+            if self._is_cancel_button_name(name) and result.get('status') in ('applied','enqueued'):
+                self._pending_target_meta=None
+            state=reply.get('developer_after') if isinstance(reply,dict) else None
+            self._clear_stale_pending_target_meta(state if isinstance(state,dict) else None)
+        return self._attach_error_text(result,before_error,after_error)
 
     def _production_snapshot(self,production):
         """Private coherent observation, never an execution acknowledgement."""
@@ -925,9 +1073,15 @@ class Stage5(Stage4):
         if not self._typed_ticket(target,TargetTicket):return {'status':'rejected','reason':'different_process'}
         if target.queued_order not in (0,1):raise ValueError('invalid target queued order')
         ticket=_selection(target)
+        before_error=self._error_line_snapshot()
         reply=self._request('command-target',x,y,ticket.epoch,ticket.generation,
                             extra={'expected_target_serial':target.target_generation,'queued_order':target.queued_order})
-        return self._result(reply,ticket)
+        after_error=self._error_line_snapshot()
+        result=self._result(reply,ticket)
+        if (result.get('status') in ('applied','enqueued') or
+                result.get('reason')=='no_pending_target'):
+            self._pending_target_meta=None
+        return self._attach_error_text(result,before_error,after_error)
 
     def _selected_command(self,op,ticket,x=0,y=0,*,queued=False):
         flag=self._queue_flag(queued)
@@ -962,7 +1116,11 @@ class Stage5(Stage4):
         return self._selected_command('right-click',ticket,x,y,queued=queued)
     def cancel_pending(self):
         """Press native ESC for the current command target/placement mode."""
-        return self._result(self._request('cancel-pending',0,0,self._epoch),None)
+        result=self._result(self._request('cancel-pending',0,0,self._epoch),None)
+        if (result.get('status') in ('applied','enqueued') or
+                result.get('reason')=='no_pending_target'):
+            self._pending_target_meta=None
+        return result
     def unload_one(self,passenger):
         """Unload one current visible cargo icon of the real selected carrier."""
         if not self._typed_ticket(passenger,CargoTicket):return {'status':'rejected','reason':'different_process'}

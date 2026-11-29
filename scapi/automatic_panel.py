@@ -44,7 +44,7 @@ def decode_completed(raw, *, encoding):
     for index,channel in enumerate(('ground_attack','air_attack'),1):
         row=p[index*6:index*6+6]
         if row[0]:profiles[channel]={'format':1,'weapon':row[1],'group':row[2],'base':row[3],'increment':row[4]}
-    name=None;names={};evidence={};basic=[];skills=[];buildings=[];seen=set()
+    name=None;names={};evidence={};basic=[];skills=[];production=[];research=[];buildings=[];seen=set()
     end=start+count*TEXT.size
     for index in range(count):
         role,key,enabled,handler,category,cost,label,mapping,offset,length=TEXT.unpack_from(raw,start+index*TEXT.size)
@@ -63,10 +63,15 @@ def decode_completed(raw, *, encoding):
             evidence[('ground_attack','air_attack')[category]]={
                 'label':label,'raw':text_raw,'encoding':encoding,'mapping':mapping}
         elif role==2:
-            if not 1<=key<=9 or enabled not in (0,1):raise RuntimeError('automatic_panel_invalid_button')
+            if (not 1<=key<=9 or enabled not in (0,1) or not 0<=category<=5):
+                raise RuntimeError('automatic_panel_invalid_button')
             item={'slot':key,'name':text}
             if category==0 and handler in BASIC_ACTIONS:
                 basic.append({**item,'enabled':bool(enabled)})
+            elif category in (1,5):
+                production.append(item)
+            elif category in (2,4):
+                research.append(item)
             elif category in (0,3):
                 if cost:item['energy_cost']=cost
                 skills.append(item)
@@ -75,10 +80,13 @@ def decode_completed(raw, *, encoding):
             buildings.append({'name':text,'availability':'allowed_in_mission'})
         else:raise RuntimeError('automatic_panel_unsupported_text_role')
     if end!=size or name is None:raise RuntimeError('automatic_panel_incomplete_text')
+    card={'basic_commands':basic,'skills':skills}
+    if production:card['production_options']=production
+    if research:card['research_options']=research
     return {'sequence':sequence,'tick':tick,'state':state,'profiles':profiles,'name':name,
             'weapon_names':names,'weapon_evidence':evidence,
             'incomplete_building':bool(p[17]),
-            'card':{'basic_commands':basic,'skills':skills} if state['panel_owned'] and p[11] else None,
+            'card':card if state['panel_owned'] and p[11] else None,
             'card_status':'available' if p[11] else 'unavailable',
             'build_options':buildings if state['panel_owned'] and p[5]==1 else None,
             'build_options_status':('complete' if p[5]==1 else 'unsupported_loaded_buttonset') if state['panel_owned'] else None,
@@ -111,9 +119,16 @@ def drain_completed(api, *, encoding):
         result=selected_panel_result({'result':'ok','developer_after':s},knowledge,
             completion['card'],completion['profiles'],completion['weapon_names'],
             completion['weapon_evidence'],commit=False,
-            incomplete_building=completion['incomplete_building'])
+            incomplete_building=completion['incomplete_building'],
+            work_progress=completion['work_progress'])
         knowledge.remember_name(kind,completion['name']);result['panel']['name']=completion['name']
         if not completion['incomplete_building']:
+            observe_capabilities=getattr(knowledge,'observe_unit_capabilities',None)
+            if s['panel_owned'] and callable(observe_capabilities):
+                observe_capabilities(kind,name=completion['name'],card=completion['card'],
+                    build_options=(completion['build_options']
+                                   if completion['build_options_status']=='complete' else None),
+                    work_progress=completion['work_progress'])
             if completion['build_options_status'] is not None:
                 knowledge.build_options(kind,{'status':completion['build_options_status'],
                     'options':completion['build_options']},learn=True)

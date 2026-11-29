@@ -27,7 +27,7 @@ def _needs_learning(knowledge,kind,*,owned,has_health=True,incomplete_building=F
 
 def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_names=None,
                           weapon_evidence=None,reused_weapons=None,commit=True,
-                          incomplete_building=False,status_text=None):
+                          incomplete_building=False,status_text=None,work_progress=None):
     if reply['result']!='ok':return action_result(reply)
     s=reply['developer_after']
     if not s['panel_available']:return {'status':'unavailable'}
@@ -106,6 +106,17 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
         elif card is None:complete=False
         else:
             panel['basic_commands']=card['basic_commands']
+            if card.get('production_options'):
+                panel['production_options']=card['production_options']
+            if card.get('research_options'):
+                panel['research_options']=card['research_options']
+            observe_capabilities=getattr(knowledge,'observe_unit_capabilities',None)
+            if (s['details_ready'] and not temporary and callable(observe_capabilities)):
+                if work_progress is None:
+                    observe_capabilities(kind,name=knowledge.name(kind),card=card)
+                else:
+                    observe_capabilities(kind,name=knowledge.name(kind),card=card,
+                                         work_progress=work_progress)
             skills,matched=knowledge.skills(kind,card['skills'],learn=bool(s['details_ready']))
             if skills:panel['skills']=skills
             complete=complete and matched
@@ -433,10 +444,16 @@ class Stage4(Actions):
             self._knowledge.observe_armor_extra(s['panel_type'],s['panel_owner'],extra)
             result=selected_panel_result(r,self._knowledge,card,profiles,
                 weapon_names if weapon_reader is not None else None,weapon_evidence,reused,commit=False,
-                status_text=status_text)
+                status_text=status_text,work_progress=progress)
             if name is not None:
                 self._knowledge.remember_name(s['panel_type'],name)
                 result['panel']['name']=name
+            observe_capabilities=getattr(self._knowledge,'observe_unit_capabilities',None)
+            if (s['panel_owned'] and s['details_ready'] and card is not None and
+                    callable(observe_capabilities)):
+                observe_capabilities(s['panel_type'],
+                    name=name or self._knowledge.name(s['panel_type']),
+                    card=card,work_progress=progress)
         builds=self._knowledge.build_options(s['panel_type'])
         if s['panel_owned'] and builds is not None:
             result['panel']['build_options_status']=builds['status']

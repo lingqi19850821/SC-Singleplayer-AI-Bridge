@@ -12,18 +12,18 @@
 
 ## English
 
-A restricted Python API and native x86 bridge for StarCraft single-player games. The API provides observations, selection, commands, construction, production, events, knowledge storage, automatic information delivery and lifecycle interfaces, with native build and cleanup helpers. The default native version is **v53 / ABI 27**.
+A restricted Python API and native x86 bridge for StarCraft single-player games. The API provides observations, selection, commands, construction, production, events, knowledge storage, automatic information delivery and lifecycle interfaces, with native build and cleanup helpers. The default native version is **v55 / ABI 27**.
 
 Desktop UI, voice, model sessions, role orchestration and a complete application host are not included. The repository does not bundle the game, saves, models, a compiler, account configuration, runtime records or test files.
 
 ### Key features
 
 - **Lawful viewport perception** — `observe_view` sees only the playable, HUD-free viewport under fog, occlusion, cloaking and burrow rules; exact HP/shields and own energy require a real selection, and unknown values stay unknown.
-- **Progressive HUD learning** — no preloaded encyclopedia; two-second real-selection dwells learn visible stats, weapons, upgrades, skills and mission build options, with `official_standard` and `isolated_scope` knowledge modes.
-- **Ticket-bound native actions** — selection and command-card actions run at the native ≥334 ms cadence with lossless process/session tickets, fail-closed outcomes, placement/build-site previews and persistent building/terrain memory.
-- **Automatic information** — a push stream of snapshots, patches, live 16×16 px screen terrain, events, minimap contacts, Tips and a durable three-stage delivery outbox.
+- **Progressive HUD learning** — no preloaded encyclopedia; two-second real-selection dwells learn visible stats, weapons, upgrades, skills (persisted per observed type) and mission build options, while the live card exposes button mineral/gas/supply/energy costs, native disabled-reason text and separate production/research option groups; `official_standard` unions observed capabilities across missions with per-mission `unavailable_in_current_mission` tracking, while `isolated_scope` stays episode-local.
+- **Ticket-bound native actions** — selection and command-card actions run at the native ≥334 ms cadence with lossless process/session tickets, fail-closed outcomes, placement/build-site previews, a bounded `AddonPlacementSearch` (at most four previews per scan, parent-site preference, transient-busy re-probe) and persistent building/terrain memory; a transient HUD redraw holds card requests for up to 120 ms and yields `observation_pending` without charging the cadence, `queue=True` on a non-queueable button is rejected as `SC_QUEUE_NOT_SUPPORTED`, and a `pending_target` admits only a verified Cancel until resolved.
+- **Automatic information** — a push stream of snapshots, patches, live 16×16 px screen terrain, events, minimap contacts, offered-only `Tips` keyword search and pagination, and a durable three-stage delivery outbox; own offscreen under-attack alerts carry `offscreen=True` while withholding the unseen attacker, weapon, HP and exact world position.
 - **Role-isolated experience** — revisable player-authored notes kept separate from API facts, with per-role `episode`/`global` notebooks and an offline CLI.
-- **Bounded native bridge** — v53 / ABI 27, offline 32-bit TinyCC build, lifecycle permits, and verified non-destructive cleanup with `fully_withdrawn=True`.
+- **Bounded native bridge** — v55 / ABI 27, offline 32-bit TinyCC build, lifecycle permits, and verified non-destructive cleanup with `fully_withdrawn=True`.
 
 Read the [full trilingual feature overview](docs/FEATURES.md#english).
 
@@ -43,9 +43,9 @@ Run from the repository root. Replace `<ABSOLUTE_PATH_TO_32_BIT_TCC>` with your 
 python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 ```
 
-The outputs are `build/stage5/scapi_stage5_v53_stability.dll`, the byte-identical `build/stage5/scapi_stage5_v53_next_episode.dll`, and the matching `build/stage5/stage5_loader_v53_stability.exe` and `build/stage5/stage5_loader_v53_next_episode.exe`. The build does not run the loader, inspect game processes or inject into the game. Existing outputs are not overwritten. Binaries and runtime directories are excluded from Git.
+The outputs are `build/stage5/scapi_stage5_v55_stability.dll`, the byte-identical `build/stage5/scapi_stage5_v55_next_episode.dll`, and the matching `build/stage5/stage5_loader_v55_stability.exe` and `build/stage5/stage5_loader_v55_next_episode.exe`. The build does not run the loader, inspect game processes or inject into the game. Existing outputs are not overwritten. Binaries and runtime directories are excluded from Git.
 
-`--visible-phase-diagnostic` builds the optional **v50 / ABI 28** diagnostic candidate; it does not change the default v53 or establish that end-of-game detection has been verified in a live game. The current native cleanup verifier supports **v53 / ABI 27** and retains recognition for v52, v51 and v49 legacy candidates, so v50 is not a drop-in integration replacement. `--output-dir` supports isolated compilation; the default host path checks still expect the standard output locations above.
+`--visible-phase-diagnostic` builds the optional **v50 / ABI 28** diagnostic candidate; it does not change the default v55 or establish that end-of-game detection has been verified in a live game. The current native cleanup verifier supports **v55 / ABI 27** and retains recognition for the v54 prior candidate and the v53, v52, v51 and v49 legacy candidates, so v50 is not a drop-in integration replacement. `--output-dir` supports isolated compilation; the default host path checks still expect the standard output locations above.
 
 ### API entrypoints
 
@@ -85,18 +85,18 @@ Project-authored code uses [GNU AGPL-3.0-only](LICENSE). Third-party material re
 
 ## 简体中文
 
-用于 StarCraft 单人游戏的受限 Python API 与原生 x86 桥接源码。API 提供观察、选择、命令、建造、生产、事件、知识存储、自动信息交付和生命周期接口，以及原生构建与安全收尾辅助。当前默认原生版本为 **v53 / ABI 27**。
+用于 StarCraft 单人游戏的受限 Python API 与原生 x86 桥接源码。API 提供观察、选择、命令、建造、生产、事件、知识存储、自动信息交付和生命周期接口，以及原生构建与安全收尾辅助。当前默认原生版本为 **v55 / ABI 27**。
 
 本仓库不包含桌面界面、语音、模型会话、角色编排或完整应用宿主，也不打包游戏、存档、模型、编译器、账户配置、运行记录或测试文件。
 
 ### 核心特性
 
 - **合法视野感知** —— `observe_view` 只读取可游玩、排除 HUD 的当前视野，并遵守战争迷雾、地形遮挡、隐形与潜地规则；精确生命/护盾与己方能量必须来自真实选择，未知值保持未知。
-- **渐进式 HUD 学习** —— 不预载百科；对真实选择保持两秒即可学习可见属性、武器、升级、技能与任务建造选项，并提供 `official_standard` 与 `isolated_scope` 两种知识模式。
-- **票据绑定的原生操作** —— 选择与命令卡操作遵循不低于 334 ms 的原生节奏，使用无损进程/会话票据，结果失败即拒绝，并提供放置/建造点预览与持久的建筑/地形记忆。
-- **自动信息流** —— 推送快照、补丁、16×16 像素实时屏幕地形、事件、小地图接触、Tips，以及持久的三段式交付发件箱。
+- **渐进式 HUD 学习** —— 不预载百科；对真实选择保持两秒即可学习可见属性、武器、升级、技能（按观察类型持久保存）与任务建造选项；当前命令卡还会给出按钮的矿物/瓦斯/人口/能量消耗、原生禁用原因文本，并把生产选项与研究选项分组；`official_standard` 跨任务合并已观察能力并跟踪每个任务内的 `unavailable_in_current_mission`，`isolated_scope` 则保持对局内隔离。
+- **票据绑定的原生操作** —— 选择与命令卡操作遵循不低于 334 ms 的原生节奏，使用无损进程/会话票据，结果失败即拒绝，并提供放置/建造点预览、有界 `AddonPlacementSearch`（每次扫描最多四个预览、优先父站点、瞬时忙碌重探）与持久的建筑/地形记忆；HUD 瞬时重绘最多等待 120 ms，随后返回 `observation_pending` 且不扣除节奏；对不可排队按钮设置 `queue=True` 会以 `SC_QUEUE_NOT_SUPPORTED` 拒绝；`pending_target` 期间只允许经核验的 Cancel，直到目标解决。
+- **自动信息流** —— 推送快照、补丁、16×16 像素实时屏幕地形、事件、小地图接触、仅限已提供 Tips 的关键词搜索与分页，以及持久的三段式交付发件箱；己方屏幕外受攻击警报带 `offscreen=True`，但不暴露未见攻击者、武器、生命或精确世界位置。
 - **角色隔离经验** —— 可修订的玩家自述与 API 事实严格分离，按角色维护 `episode`/`global` 笔记，并提供离线 CLI。
-- **有界原生桥接** —— v53 / ABI 27、离线 32 位 TinyCC 构建、生命周期许可，以及以 `fully_withdrawn=True` 核验的非破坏性清理。
+- **有界原生桥接** —— v55 / ABI 27、离线 32 位 TinyCC 构建、生命周期许可，以及以 `fully_withdrawn=True` 核验的非破坏性清理。
 
 完整说明见[三语功能总览](docs/FEATURES.md#simplified-chinese)。
 
@@ -116,9 +116,9 @@ Project-authored code uses [GNU AGPL-3.0-only](LICENSE). Third-party material re
 python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 ```
 
-输出为 `build/stage5/scapi_stage5_v53_stability.dll`、与其字节一致的 `build/stage5/scapi_stage5_v53_next_episode.dll`，以及匹配的 `build/stage5/stage5_loader_v53_stability.exe` 与 `build/stage5/stage5_loader_v53_next_episode.exe`。构建不会运行 loader、检查游戏进程或注入游戏，也不会覆盖已有同名输出。二进制和运行目录已从 Git 中排除。
+输出为 `build/stage5/scapi_stage5_v55_stability.dll`、与其字节一致的 `build/stage5/scapi_stage5_v55_next_episode.dll`，以及匹配的 `build/stage5/stage5_loader_v55_stability.exe` 与 `build/stage5/stage5_loader_v55_next_episode.exe`。构建不会运行 loader、检查游戏进程或注入游戏，也不会覆盖已有同名输出。二进制和运行目录已从 Git 中排除。
 
-`--visible-phase-diagnostic` 仅构建可选的 **v50 / ABI 28** 诊断候选；它不改变默认 v53，也不代表终局检测已获真实游戏验收。当前原生清理验证器支持 **v53 / ABI 27**，并保留对 v52、v51 和 v49 旧候选的识别，因此 v50 不能直接替换完整接入流程。`--output-dir` 可用于隔离编译；宿主的默认路径校验仍绑定上述标准输出位置。
+`--visible-phase-diagnostic` 仅构建可选的 **v50 / ABI 28** 诊断候选；它不改变默认 v55，也不代表终局检测已获真实游戏验收。当前原生清理验证器支持 **v55 / ABI 27**，并保留对 v54 上一版候选以及 v53、v52、v51 和 v49 旧候选的识别，因此 v50 不能直接替换完整接入流程。`--output-dir` 可用于隔离编译；宿主的默认路径校验仍绑定上述标准输出位置。
 
 ### API 入口
 
@@ -158,18 +158,18 @@ from scapi.automatic_information import AutomaticInformation, DeliveryOutbox
 
 ## 繁體中文
 
-用於 StarCraft 單人遊戲的受限 Python API 與原生 x86 橋接原始碼。API 提供觀察、選取、命令、建造、生產、事件、知識儲存、自動資訊交付與生命週期介面，以及原生建置與安全清理輔助。當前預設原生版本為 **v53 / ABI 27**。
+用於 StarCraft 單人遊戲的受限 Python API 與原生 x86 橋接原始碼。API 提供觀察、選取、命令、建造、生產、事件、知識儲存、自動資訊交付與生命週期介面，以及原生建置與安全清理輔助。當前預設原生版本為 **v55 / ABI 27**。
 
 本儲存庫不包含桌面介面、語音、模型工作階段、角色協調或完整應用程式宿主，也不隨附遊戲、存檔、模型、編譯器、帳戶設定、執行紀錄或測試檔案。
 
 ### 核心特性
 
 - **合法視野感知** —— `observe_view` 只讀取可遊玩、排除 HUD 的當前視野，並遵守戰爭迷霧、地形遮擋、隱形與遁地規則；精確生命/護盾與己方能量必須來自真實選擇，未知值保持未知。
-- **漸進式 HUD 學習** —— 不預載百科；對真實選擇保持兩秒即可學習可見屬性、武器、升級、技能與任務建造選項，並提供 `official_standard` 與 `isolated_scope` 兩種知識模式。
-- **票據綁定的原生操作** —— 選擇與命令卡操作遵循不低於 334 ms 的原生節奏，使用無損處理程序/工作階段票據，結果失敗即拒絕，並提供放置/建造點預覽與持久的建築/地形記憶。
-- **自動資訊流** —— 推送快照、補丁、16×16 像素即時螢幕地形、事件、小地圖接觸、Tips，以及持久的三段式交付寄件匣。
+- **漸進式 HUD 學習** —— 不預載百科；對真實選擇保持兩秒即可學習可見屬性、武器、升級、技能（按觀察類型持久保存）與任務建造選項；目前命令卡還會提供按鈕的礦物/瓦斯/人口/能量消耗、原生停用原因文字，並把生產選項與研究選項分組；`official_standard` 跨任務合併已觀察能力並追蹤每個任務內的 `unavailable_in_current_mission`，`isolated_scope` 則保持對局內隔離。
+- **票據綁定的原生操作** —— 選擇與命令卡操作遵循不低於 334 ms 的原生節奏，使用無損處理程序/工作階段票據，結果失敗即拒絕，並提供放置/建造點預覽、有界 `AddonPlacementSearch`（每次掃描最多四個預覽、優先父站點、瞬時忙碌重探）與持久的建築/地形記憶；HUD 瞬時重繪最多等待 120 ms，隨後傳回 `observation_pending` 且不扣除節奏；對不可排隊按鈕設定 `queue=True` 會以 `SC_QUEUE_NOT_SUPPORTED` 拒絕；`pending_target` 期間只允許經核驗的 Cancel，直到目標解決。
+- **自動資訊流** —— 推送快照、補丁、16×16 像素即時螢幕地形、事件、小地圖接觸、僅限已提供 Tips 的關鍵字搜尋與分頁，以及持久的三段式交付寄件匣；己方螢幕外受攻擊警報帶 `offscreen=True`，但不暴露未見攻擊者、武器、生命或精確世界位置。
 - **角色隔離經驗** —— 可修訂的玩家自述與 API 事實嚴格分離，按角色維護 `episode`/`global` 筆記，並提供離線 CLI。
-- **有界原生橋接** —— v53 / ABI 27、離線 32 位元 TinyCC 建置、生命週期許可，以及以 `fully_withdrawn=True` 核驗的非破壞性清理。
+- **有界原生橋接** —— v55 / ABI 27、離線 32 位元 TinyCC 建置、生命週期許可，以及以 `fully_withdrawn=True` 核驗的非破壞性清理。
 
 完整說明見[三語功能總覽](docs/FEATURES.md#traditional-chinese)。
 
@@ -189,9 +189,9 @@ from scapi.automatic_information import AutomaticInformation, DeliveryOutbox
 python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 ```
 
-輸出為 `build/stage5/scapi_stage5_v53_stability.dll`、與其位元組一致的 `build/stage5/scapi_stage5_v53_next_episode.dll`，以及對應的 `build/stage5/stage5_loader_v53_stability.exe` 與 `build/stage5/stage5_loader_v53_next_episode.exe`。建置不會執行 loader、檢查遊戲處理程序或注入遊戲，也不會覆寫既有的同名輸出。二進位檔案與執行目錄已從 Git 中排除。
+輸出為 `build/stage5/scapi_stage5_v55_stability.dll`、與其位元組一致的 `build/stage5/scapi_stage5_v55_next_episode.dll`，以及對應的 `build/stage5/stage5_loader_v55_stability.exe` 與 `build/stage5/stage5_loader_v55_next_episode.exe`。建置不會執行 loader、檢查遊戲處理程序或注入遊戲，也不會覆寫既有的同名輸出。二進位檔案與執行目錄已從 Git 中排除。
 
-`--visible-phase-diagnostic` 僅建置可選的 **v50 / ABI 28** 診斷候選；它不改變預設 v53，也不代表終局偵測已通過實際遊戲驗收。現有原生清理驗證器支援 **v53 / ABI 27**，並保留對 v52、v51 與 v49 舊候選的辨識，因此 v50 不能直接替換完整串接流程。`--output-dir` 可用於隔離編譯；宿主的預設路徑驗證仍綁定上述標準輸出位置。
+`--visible-phase-diagnostic` 僅建置可選的 **v50 / ABI 28** 診斷候選；它不改變預設 v55，也不代表終局偵測已通過實際遊戲驗收。現有原生清理驗證器支援 **v55 / ABI 27**，並保留對 v54 上一版候選以及 v53、v52、v51 與 v49 舊候選的辨識，因此 v50 不能直接替換完整串接流程。`--output-dir` 可用於隔離編譯；宿主的預設路徑驗證仍綁定上述標準輸出位置。
 
 ### API 入口
 

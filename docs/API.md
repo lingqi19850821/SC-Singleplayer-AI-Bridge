@@ -56,6 +56,12 @@ Automatic information uses `AutomaticInformation(runtime, outbox, publish)`. The
 - Observation budgets, pagination limits and legal intervals remain part of the exact method contracts. Learned facts and remembered terrain retain their provenance; absence/unknown is not zero or proof of safety.
 - Existing human pauses must remain human-owned. Save/load/restart capabilities require a trusted external executor and fresh binding after a session change.
 
+### v55 card and pending-action fields
+
+An enabled `command_card` button can include `cost` with any positive `minerals`, `gas`, `supply` or `energy` values; a disabled button can include `disabled_text` for its displayed requirement. Absent fields mean none or unknown, not zero. A targeting or placing card reports `target_action: "target_at"`, and a rejected `not_applied` may include the newly displayed native `error_text`. Panel knowledge keeps loaded category 5 `production_options` separate from category 4 `research_options`. Persistent skills and the cross-mission union available with an `official_standard` shared store are published in the automatic `learned_capabilities` record; each unit entry has `status` `current_mission` or `prior_mission` with current-mission facts taking precedence, and `unavailable_in_current_mission` is sparse. Capability entries are learned evidence; none of these fields alone establishes current enablement or action permission.
+
+While native redraw suppression `0x68c9dc` is set, card and cargo requests may be held for up to 120 ms before returning `SC_OBSERVATION_PENDING` / `observation_pending` without charging action cadence. The API persists any completed automatic observation and resubmits that definite non-execution at most once; a second pending result is a rejection. A transient `busy` during the runtime's current-card probe for this selection rejects without executing a stale cached button identity. `queued=True` on a non-queueable button returns `SC_QUEUE_NOT_SUPPORTED` (`31`) / `queue_not_supported_on_button`. Pressing an unrelated button while a target mode is active returns `target_mode_not_cancelled`, with `pending_button_name` when known; native `SC_PENDING_TARGET` blocks unrelated card button commands until a verified Cancel.
+
 ## Automatic terrain, stationarity and contacts
 
 `AutomaticInformation` publishes `screen_terrain` and `screen_terrain_creep` records from lawful view samples. The screen projection is compact: one character per 16x16px cell, with rows, origin, camera, ramp/no-build/blocking overlays and current versus last-observed creep separated. It is a screen view, not a complete map; missing cells remain unknown.
@@ -66,14 +72,20 @@ Eligible own-unit rows may carry a derived coarse `stationary_s` value in `15`, 
 
 Captured event type `offscreen_non_enemy_contact` reports `relation` as `allied`, `rescuable` or `neutral`. It is informational: it is not an enemy threat, does not identify an attacker and grants no action permission.
 
+### v55 placement, Tips and event boundaries
+
+`AutomaticInformation` uses `scapi.addon_placement.AddonPlacementSearch` for a pending addon placement. A scan performs at most four previews, prefers the parent-site origin, and does not place the addon. A transient `busy` site is re-probed on the next scan without entering `tried`; `outcome_unknown` stops the search immediately with no candidate switch or retry. Selection, target or camera changes surface `placement_changed_during_preview` with no command issued.
+
+`TipsRuntime.reference_read(query=..., limit=..., cursor=...)` searches only Tips already offered to the profile. It case-insensitively matches the complete query as a substring, or every whitespace-separated token, across id, text, unit names and button names. `query` cannot be combined with `tip_id` or `cursor`, and `next_cursor` paginates deliveries. Offscreen own damage is `own_under_attack` with `offscreen=True` and a `minimap_pixel`, but no attacker, weapon or world position. It is informational and grants no action permission. Objective evidence strips leading bullets and rejects empty, `S`, `MISSION OBJECTIVES` or `OBJECTIVES` residue.
+
 ## Trusted native host and shutdown
 
 This repository does not include the removed desktop application's startup/role/CU supervisor. It provides its API-facing safety primitives:
 
 - `tools.native_loader_runtime.prepare_loader_runtime`: the original private execution-copy and token checks. A successful preparation explicitly does not prove access to the game. Do not bypass it by treating direct raw-loader execution as an equivalent startup path.
-- `tools.native_episode_artifacts`: unique next-episode images and exact-path loader validation. Building requires `compiler=...` or `SCAPI_TCC`; the original no-overwrite and reparse-path checks remain. v53 images are current; v52, v51 and v49 episode names remain recognized for cleanup of prior attempts.
-- `tools.stage4_event_collector.StreamReader` and `main(client_factory=...)`: capture/journal transport. For v53 / ABI 27 supply the matching `tools.stage5_client.Client`; the legacy module CLI default is not a v53 launcher. A v50 diagnostic build requires its matching visible-phase client.
-- `tools.session_native_cleanup.NativeCleanupAttempt` / `verify_native_cleanup`: current binding, original bytes, capture drain, native withdrawal and restoration evidence. The verifier supports v53 / ABI 27 and the recognized v52/v51/v49 legacy candidates. See the exact signatures in the reference; do not substitute process exit for these checks.
+- `tools.native_episode_artifacts`: unique next-episode images and exact-path loader validation. Building requires `compiler=...` or `SCAPI_TCC`; the original no-overwrite and reparse-path checks remain. v55 images are current; v54, v53, v52, v51 and v49 episode names remain recognized for cleanup of prior attempts.
+- `tools.stage4_event_collector.StreamReader` and `main(client_factory=...)`: capture/journal transport. For v55 / ABI 27 supply the matching `tools.stage5_client.Client`; the legacy module CLI default is not a v55 launcher. A v50 diagnostic build requires its matching visible-phase client.
+- `tools.session_native_cleanup.NativeCleanupAttempt` / `verify_native_cleanup`: current binding, original bytes, capture drain, native withdrawal and restoration evidence. The verifier supports v55 / ABI 27 and the recognized v54/v53/v52/v51/v49 legacy candidates. See the exact signatures in the reference; do not substitute process exit for these checks.
 
 The external host must verify the exact process creation time, supported executable/layout, single installation, current ABI, original code/IAT, capture generation, writable profile ownership and ready state before enabling actions. The loader refuses a second install into an already resident image. It does not unload an active bridge to retry an unknown operation.
 
@@ -81,6 +93,6 @@ The external host must verify the exact process creation time, supported executa
 
 ## Supported scope and limitations
 
-Default transport is **v53 / ABI 27** with a 676-byte `ScapiState`. The v50 visible-phase subclass/header is retained only as an explicit **v50 / ABI 28** diagnostic candidate and requires its matching build; it is not the default and does not establish general victory detection. Exact supported target remains the 1.05 x86 adapter and `D:/Starcraft/starcraft.exe`; changing that string alone does not port the binary layout.
+Default transport is **v55 / ABI 27** with a 676-byte `ScapiState` and a 68-byte `ScapiOwnUnit`. The v50 visible-phase subclass/header is retained only as an explicit **v50 / ABI 28** diagnostic candidate and requires its matching build; it is not the default and does not establish general victory detection. Exact supported target remains the 1.05 x86 adapter and `D:/Starcraft/starcraft.exe`; changing that string alone does not port the binary layout.
 
 This extraction was checked offline only. Live attach, game actions, complete stop, full missions and cross-mission continuation have not been verified from this standalone checkout. Excluding the application is intentional; no standalone ready-to-play application is claimed.

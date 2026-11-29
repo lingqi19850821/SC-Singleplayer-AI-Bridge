@@ -12,8 +12,16 @@ target_serial expected_target_serial cargo_address cargo_count cargo_serial expe
 class State(BaseState):
     _fields_=[(name,C.c_uint32) for name in EXTRA_FIELDS]
 
+ROOT=Path(__file__).resolve().parents[1]
+CANDIDATE=ROOT/'build/stage5/scapi_stage5_v55_stability.dll'
+PRIOR_CANDIDATES=(ROOT/'build/stage5/scapi_stage5_v54_stability.dll',
+                  ROOT/'build/stage5/scapi_stage5_v53_stability.dll',
+                  ROOT/'build/stage5/scapi_stage5_v52_cargo_stationary.dll',
+                  ROOT/'build/stage5/scapi_stage5_v51_perception_fixes.dll',
+                  ROOT/'build/stage5/scapi_stage5_v49_minimap_ping.dll')
+
 class Client(BaseClient):
-    dll_path=Path(__file__).resolve().parents[1]/'build/stage5/scapi_stage5_v53_stability.dll'
+    dll_path=CANDIDATE
     state_type=State
     fields=S3_FIELDS+S4_EXTRA+EXTRA_FIELDS
     protocol_version=27
@@ -25,7 +33,8 @@ class Client(BaseClient):
         'building-start':39,'building-stop':40,'terrain-view':41,'placement-preview':42,
         'build-sites':43,'menu-state':45,'menu-open':46,'menu-close':47,'resource-sites':48}
     result_names=RESULTS+'''command_unavailable stale_command incompatible_state no_pending_target
-not_applied pending_target queue_changed cargo_changed observation_pending'''.split()
+not_applied pending_target queue_changed cargo_changed observation_pending
+queue_not_supported_on_button'''.split()
 
     def arm(self,enabled,interval_ms=None):
         if interval_ms is not None and (type(interval_ms) is not int or not 334<=interval_ms<2**31):

@@ -1,4 +1,4 @@
-"""Episode-specific immutable v53 identities; v52/v51/v49 episodes stay recognizable.
+"""Episode-specific immutable v55 identities; v54/v53/v52/v51/v49 episodes stay recognizable.
 
 Import performs no work. The bridge exports a per-image mailbox and uses
 per-image private buffers. It has no named shared mapping. The process/creation
@@ -14,15 +14,35 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 EPISODE_ROOT = ROOT / 'build/stage5/episodes'
-TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v53_stability.dll'
-NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v53_next_episode.dll'
+TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v55_stability.dll'
+NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v55_next_episode.dll'
+LEGACY_V54_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v54_stability.dll'
+LEGACY_V54_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v54_next_episode.dll'
+LEGACY_V53_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v53_stability.dll'
+LEGACY_V53_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v53_next_episode.dll'
 LEGACY_V52_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v52_cargo_stationary.dll'
+LEGACY_V52_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v52_next_episode.dll'
 LEGACY_V51_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_perception_fixes.dll'
+LEGACY_V51_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll'
 LEGACY_V49_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll'
+LEGACY_V49_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll'
+PRIOR_CANDIDATES = (LEGACY_V54_TEMPLATE, LEGACY_V54_NEXT_TEMPLATE,
+                    LEGACY_V53_TEMPLATE, LEGACY_V53_NEXT_TEMPLATE,
+                    LEGACY_V52_TEMPLATE, LEGACY_V52_NEXT_TEMPLATE,
+                    LEGACY_V51_TEMPLATE, LEGACY_V51_NEXT_TEMPLATE,
+                    LEGACY_V49_TEMPLATE, LEGACY_V49_NEXT_TEMPLATE)
+FIXED_V55_STABILITY_LOADER = ROOT / 'build/stage5/stage5_loader_v55_stability.exe'
+FIXED_V55_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v55_next_episode.exe'
+FIXED_V55_LOADERS = ((TEMPLATE, FIXED_V55_STABILITY_LOADER),
+                     (NEXT_TEMPLATE, FIXED_V55_NEXT_LOADER))
+FIXED_V54_STABILITY_LOADER = ROOT / 'build/stage5/stage5_loader_v54_stability.exe'
+FIXED_V54_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v54_next_episode.exe'
+FIXED_V54_LOADERS = ((LEGACY_V54_TEMPLATE, FIXED_V54_STABILITY_LOADER),
+                     (LEGACY_V54_NEXT_TEMPLATE, FIXED_V54_NEXT_LOADER))
 FIXED_V53_STABILITY_LOADER = ROOT / 'build/stage5/stage5_loader_v53_stability.exe'
 FIXED_V53_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v53_next_episode.exe'
-FIXED_V53_LOADERS = ((TEMPLATE, FIXED_V53_STABILITY_LOADER),
-                     (NEXT_TEMPLATE, FIXED_V53_NEXT_LOADER))
+FIXED_V53_LOADERS = ((LEGACY_V53_TEMPLATE, FIXED_V53_STABILITY_LOADER),
+                     (LEGACY_V53_NEXT_TEMPLATE, FIXED_V53_NEXT_LOADER))
 SOURCE = ROOT / 'native/stage5_loader.c'
 SCHEMA = 'scapi.native-episode-artifact.v1'
 
@@ -52,6 +72,16 @@ def _version_paths(version, token):
 
 
 def _paths(token):
+    return _version_paths('v55', token)
+
+
+def _legacy_v54_paths(token):
+    """v54 episode names remain recognized for cleanup of prior attempts."""
+    return _version_paths('v54', token)
+
+
+def _legacy_v53_paths(token):
+    """v53 episode names remain recognized for cleanup of prior attempts."""
     return _version_paths('v53', token)
 
 
@@ -72,10 +102,14 @@ def _legacy_v49_paths(token):
 
 def _episode_paths(token):
     directory, dll, loader = _paths(token)
+    legacy54 = _legacy_v54_paths(token)
+    legacy53 = _legacy_v53_paths(token)
     legacy52 = _legacy_v52_paths(token)
     legacy51 = _legacy_v51_paths(token)
     legacy49 = _legacy_v49_paths(token)
     return ((directory, dll, loader, TEMPLATE),
+            (legacy54[0], legacy54[1], legacy54[2], LEGACY_V54_TEMPLATE),
+            (legacy53[0], legacy53[1], legacy53[2], LEGACY_V53_TEMPLATE),
             (legacy52[0], legacy52[1], legacy52[2], LEGACY_V52_TEMPLATE),
             (legacy51[0], legacy51[1], legacy51[2], LEGACY_V51_TEMPLATE),
             (legacy49[0], legacy49[1], legacy49[2], LEGACY_V49_TEMPLATE))
@@ -114,24 +148,36 @@ def episode_spec(candidate):
     return str(dll), loader
 
 
-def _fixed_v53_loader(loader):
-    """Recognize only the immutable v53 fixed loaders without editing the
-    central loader allowlist module (which predates v53)."""
+def _fixed_loader(loader, loaders, template, version):
+    """Recognize only immutable fixed loaders without editing the central
+    loader allowlist module."""
     path = Path(os.path.abspath(loader))
-    for candidate, expected in FIXED_V53_LOADERS:
+    for candidate, expected in loaders:
         if _key(path) != _key(expected):
             continue
         _plain_chain(candidate); _plain_chain(path)
         if not candidate.is_file() or not path.is_file():
             return None
-        if (candidate.stat().st_size != TEMPLATE.stat().st_size or
-                candidate.read_bytes() != TEMPLATE.read_bytes()):
-            raise ValueError('fixed v53 candidate differs from immutable source')
+        if (candidate.stat().st_size != template.stat().st_size or
+                candidate.read_bytes() != template.read_bytes()):
+            raise ValueError('fixed ' + version + ' candidate differs from immutable source')
         if (path.stat().st_size > 2 * 1024 * 1024 or
                 (str(PureWindowsPath(candidate)) + '\0').encode('utf-16le') not in path.read_bytes()):
-            raise ValueError('fixed v53 loader exact candidate allowlist missing')
+            raise ValueError('fixed ' + version + ' loader exact candidate allowlist missing')
         return expected
     return None
+
+
+def _fixed_v55_loader(loader):
+    return _fixed_loader(loader, FIXED_V55_LOADERS, TEMPLATE, 'v55')
+
+
+def _fixed_v54_loader(loader):
+    return _fixed_loader(loader, FIXED_V54_LOADERS, LEGACY_V54_TEMPLATE, 'v54')
+
+
+def _fixed_v53_loader(loader):
+    return _fixed_loader(loader, FIXED_V53_LOADERS, LEGACY_V53_TEMPLATE, 'v53')
 
 
 def approved_episode_candidate(candidate):
@@ -145,9 +191,10 @@ def approved_episode_candidate(candidate):
 def approved_episode_loader(loader):
     try:
         path = Path(os.path.abspath(loader))
-        fixed = _fixed_v53_loader(path)
-        if fixed is not None:
-            return fixed
+        for recognize in (_fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
+            fixed = recognize(path)
+            if fixed is not None:
+                return fixed
         for _, dll, expected, _template in _episode_paths(path.parent.name):
             if _key(path) == _key(expected):
                 episode_spec(dll)
@@ -163,7 +210,7 @@ def build_episode_candidate(*, compiler=None):
     No game/process discovery or injection occurs here. Old images are never
     overwritten or deleted; their private memory remains until ordinary game exit.
     """
-    # Standalone checkout: require an explicit compiler or SCAPI_TCC (no bundled .tools).
+    # Standalone checkout: require an explicit compiler or SCAPI_TCC.
     configured = compiler or os.environ.get('SCAPI_TCC')
     if not configured:
         raise ValueError('explicit compiler or SCAPI_TCC required')

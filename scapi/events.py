@@ -27,7 +27,10 @@ class EventLog:
             if e.type==1:
                 row.update(kind='text',text=e.text.decode(self._encoding,errors='strict'))
             elif e.type==2:
-                row.update(kind='own_under_attack',minimap_pixel={'x':e.x,'y':e.y})
+                # Native off-screen own-damage alert: the marker is explicit,
+                # but no unseen attacker, weapon, HP or world position is added.
+                row.update(kind='own_under_attack',offscreen=True,
+                           minimap_pixel={'x':e.x,'y':e.y})
             elif e.type==9:
                 # Only the native onscreen-own-victim gate may produce this
                 # kind. Never interpret a legacy generic alert's payload as

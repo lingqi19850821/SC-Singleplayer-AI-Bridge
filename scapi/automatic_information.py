@@ -11,6 +11,7 @@ import time
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
+from .addon_placement import AddonPlacementSearch
 from .terrain_reference import build_screen_terrain
 
 
@@ -486,6 +487,7 @@ class AutomaticInformation:
         self._enemy_frame_scope = None
         self.last_step = None
         self.last_preview = None
+        self._addon_search = AddonPlacementSearch()
         self._completion_stream = uuid.uuid4().hex
         if outbox is not None:
             outbox.reference_knowledge=getattr(getattr(runtime,'api',None),'_knowledge',None)
@@ -736,6 +738,53 @@ class AutomaticInformation:
             try:record({'automatic_placement_preview':deepcopy(self.last_preview)})
             except Exception:pass  # Auxiliary evidence cannot change known game outcomes.
         self.publish([{'source':'placement_preview','update':'replace','result':result}])
+        return result
+
+    def _automatic_addon_preview(self, selection, view):
+        target = self.pending_target
+        if self.target_mode != 'placing' or not isinstance(target, dict) or view.get('status') != 'observed':
+            return None
+        terrain = view.get('terrain')
+        if not isinstance(terrain, dict) or terrain.get('status') != 'observed':
+            return None
+        offset = terrain.get('placement_addon_offset', {})
+        if not (offset.get('x') or offset.get('y')):
+            return None
+        api = self.runtime.api
+        identity = (api._pid, api._creation, api._epoch)
+        if identity != (target.get('pid'), target.get('process_creation'), target.get('epoch')):
+            return None
+        epoch, generation, target_serial = target['epoch'], target.get('generation'), target.get('target_generation')
+        selected = selection.get('selection', {})
+        if ((terrain.get('epoch'), terrain.get('selection_generation'), terrain.get('target_generation'))
+                != (epoch, generation, target_serial)
+                or (selected.get('epoch'), selected.get('generation'), selected.get('count'))
+                != (epoch, generation, 1) or target.get('count') != 1
+                or selection.get('owned') is not True):
+            return None
+        members = selection.get('members', [])
+        position = members[0].get('position') if len(members) == 1 else None
+        if not isinstance(position, dict) or any(type(position.get(k)) is not int for k in ('x', 'y')):
+            return None
+        camera = terrain.get('camera', {})
+
+        def is_current():
+            if self.runtime.api is not api or self.pending_target != target or self.target_mode != 'placing':
+                return False
+            native = api._client.peek()
+            return (native.get('epoch'), native.get('selection_generation'), native.get('target_serial'),
+                    native.get('selection_count'), native.get('camera_x'), native.get('camera_y')) == (
+                        epoch, generation, target_serial, 1, camera.get('x'), camera.get('y'))
+
+        def preview_at(point):
+            return self.runtime.dispatch('placement_preview', {
+                'ticket': dict(target), 'x': point[0], 'y': point[1], 'anchor': 'main_building_top_left'})
+
+        result = yield from self._addon_search.scan(
+            terrain, target, (position['x'], position['y']), preview_at, is_current)
+        if result is None:
+            return {'status': 'unavailable', 'placement': 'addon',
+                    'reason': 'placement_changed_during_preview', 'command_issued': False}
         return result
 
     def flush_learning(self):
@@ -1128,7 +1177,7 @@ class AutomaticInformation:
             stored_facts = (knowledge.reference_facts(token, 'selected_panel', owner_token=panel.get('owner_token'))
                             if knowledge is not None and token and hasattr(knowledge, 'reference_facts') else None)
             card_available = panel.get('card_status') != 'unavailable'
-            for field in ('basic_commands', 'skills'):
+            for field in ('basic_commands', 'skills', 'production_options', 'research_options'):
                 if field in panel:
                     if isinstance(stored_facts, dict) and field in stored_facts:
                         panel[field] = stored_facts[field]
@@ -1140,6 +1189,18 @@ class AutomaticInformation:
         return _json({'stream':self._completion_stream,'run_ref':getattr(self.runtime,'run_ref',None),
                       'knowledge_scope':getattr(getattr(api,'_knowledge',None),'scope',None),
                       'result':semantic})
+
+    def _record_learned_capabilities(self, records, api):
+        """Publish the current union only when the learned capability set changes."""
+        knowledge=getattr(api,'_knowledge',None)
+        read=getattr(knowledge,'all_unit_capabilities',None)
+        if not callable(read):
+            return
+        entries=read()
+        if not entries and 'learned_capabilities' not in self.last:
+            return
+        self._record(records,'learned_capabilities',
+                     {'status':'observed','units':entries})
 
     def _view_identity(self):
         """Read shared-state identity only; this submits no native command."""
@@ -1511,7 +1572,7 @@ class AutomaticInformation:
             applicable=applicable and all(selected.get(key)==value for key,value in identity.items())
         elif result.get('temporal')=='completed_observation':
             applicable=False
-        static=('details','weapons','basic_commands','skills','build_options','build_options_status','supply_provided','fully_known','detector')
+        static=('details','weapons','basic_commands','skills','production_options','research_options','build_options','build_options_status','supply_provided','fully_known','detector')
         notices=[]
         durable=(self.outbox is not None and callable(getattr(knowledge,'pending_reference_notices',None)))
         if durable:self.outbox.reference_knowledge=knowledge
@@ -1997,6 +2058,7 @@ class AutomaticInformation:
                     yield 'experience'
                 if more_local:
                     self.next_due = now
+                self._record_learned_capabilities(records, api)
                 if records:
                     self.publish(records, advances=advances)
                 elif advances:
@@ -2018,6 +2080,7 @@ class AutomaticInformation:
             yield 'resource_sites'
         own_units = text_read(api.own_units, unit_budget=UNIT_CAPACITY, encoding='cp1252')
         self._record(records, 'own_units', own_units)
+        self._record_learned_capabilities(records, api)
         yield 'own_units'
         selection_args = {'encoding':'cp1252'}
         if (isinstance(own_units, dict) and own_units.get('status') == 'observed'
@@ -2035,6 +2098,7 @@ class AutomaticInformation:
                                  current.get('selection_generation') == selected.get('generation') and
                                  current.get('selection_count') == selected.get('count'))
         card = None
+        placement_sites = None
         if not selection_current:
             # A foreground action may have changed selection after this scan
             # yielded. Do not clear its newly returned enabled-button cache.
@@ -2047,6 +2111,7 @@ class AutomaticInformation:
             self._record(records, 'selected_panel', panel)
             if len(records)>before_panel:
                 records[-1].update(observed_at_utc=panel_at,observed_selection=deepcopy(ticket))
+            self._record_learned_capabilities(records, api)
             yield 'selected_panel'
             current = peek() if callable(peek) else None
             if current is None or (current.get('epoch') == ticket.get('epoch') and
@@ -2058,7 +2123,11 @@ class AutomaticInformation:
             sites=getattr(api,'build_sites',None)
             if callable(sites):
                 if self._build_sites_active(card, self.target_mode):
-                    self._record(records,'build_sites',text_read(sites,encoding='cp1252'))
+                    observed_sites = text_read(sites, encoding='cp1252')
+                    if self.target_mode == 'placing' and observed_sites.get('status') != 'outcome_unknown':
+                        placement_sites = observed_sites
+                    else:
+                        self._record(records, 'build_sites', observed_sites)
                 else:
                     # Never pre-scan idle/mining/combat or ordinary selections.
                     self._record(records,'build_sites',{'status':'unavailable',
@@ -2069,8 +2138,12 @@ class AutomaticInformation:
             self._record(records, 'selected_panel', {'status': 'unavailable', 'reason': 'no_selection'})
             self._record(records, 'command_card', {'status': 'unavailable', 'reason': 'no_selection'})
             self._record(records, 'build_sites', {'status': 'unavailable', 'reason': 'no_selection'})
-        self._record(records, 'observe_view', text_read(api.observe_view, unit_budget=UNIT_CAPACITY, encoding='cp1252'))
+        view = text_read(api.observe_view, unit_budget=UNIT_CAPACITY, encoding='cp1252')
+        self._record(records, 'observe_view', view)
         yield 'observe_view'
+        if placement_sites is not None:
+            addon_sites = yield from self._automatic_addon_preview(selection, view)
+            self._record(records, 'build_sites', addon_sites if addon_sites is not None else placement_sites)
         self._record(records, 'building_memory_status', self._call(api.building_memory_status))
         yield 'building_memory_status'
         memory_source = 'buildings:' + api._building_memory.session_key

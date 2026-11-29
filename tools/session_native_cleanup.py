@@ -1,4 +1,6 @@
-"""Owned-session v53 withdrawal, plus an independent read-only verifier.
+"""Owned-session v55 withdrawal, plus an independent read-only verifier.
+
+v54 remains an approved prior candidate for cleanup and verification.
 
 Import never connects, enumerates, loads a DLL, starts a process or sends an
 action. Call only from the authorized host worker with its already owned
@@ -16,18 +18,24 @@ from tools.native_episode_artifacts import approved_episode_candidate
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = 'D:/Starcraft/starcraft.exe'
-CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v53_stability.dll').resolve()).replace('\\', '/')
-NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v53_next_episode.dll').resolve()).replace('\\', '/')
+CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v55_stability.dll').resolve()).replace('\\', '/')
+NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v55_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V54_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v54_stability.dll').resolve()).replace('\\', '/')
+PRIOR_V54_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v54_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V53_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v53_stability.dll').resolve()).replace('\\', '/')
+PRIOR_V53_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v53_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V52_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v52_cargo_stationary.dll').resolve()).replace('\\', '/')
 PRIOR_V52_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v52_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V51_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_perception_fixes.dll').resolve()).replace('\\', '/')
 PRIOR_V51_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V49_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll').resolve()).replace('\\', '/')
 PRIOR_V49_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll').resolve()).replace('\\', '/')
-ALLOWED_CANDIDATES = (CANDIDATE, NEXT_CANDIDATE,
-                      PRIOR_V52_CANDIDATE, PRIOR_V52_NEXT_CANDIDATE,
-                      PRIOR_V51_CANDIDATE, PRIOR_V51_NEXT_CANDIDATE,
-                      PRIOR_V49_CANDIDATE, PRIOR_V49_NEXT_CANDIDATE)
+PRIOR_CANDIDATES = (PRIOR_V54_CANDIDATE, PRIOR_V54_NEXT_CANDIDATE,
+                    PRIOR_V53_CANDIDATE, PRIOR_V53_NEXT_CANDIDATE,
+                    PRIOR_V52_CANDIDATE, PRIOR_V52_NEXT_CANDIDATE,
+                    PRIOR_V51_CANDIDATE, PRIOR_V51_NEXT_CANDIDATE,
+                    PRIOR_V49_CANDIDATE, PRIOR_V49_NEXT_CANDIDATE)
+ALLOWED_CANDIDATES = (CANDIDATE, NEXT_CANDIDATE) + PRIOR_CANDIDATES
 
 
 def approved_candidate(candidate):

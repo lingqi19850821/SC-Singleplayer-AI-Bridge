@@ -168,6 +168,110 @@ class PanelText:
         raise TextBudgetRequired()
 
 
+# Target-1.05 loaded stat/cost tables used by the native tooltip builder.
+# These are read-only rule snapshots; no value is learned or trusted as future
+# map data. The tables are the same ones the actual button tooltip renders.
+_UNIT_MINERAL_COST_VA=0x6acc68
+_UNIT_GAS_COST_VA=0x6aefa8
+_UNIT_SUPPLY_COST_VA=0x6ab8c0
+_UNIT_TYPE_FLAGS_VA=0x6af338
+_UNIT_FLAGS_VA=0x6b0358
+_TECH_MINERAL_COST_VA=0x69f4f0
+_TECH_GAS_COST_VA=0x69f5a0
+_TECH_ENERGY_COST_VA=0x69f548
+_UPGRADE_MINERAL_BASE_VA=0x6b09e8
+_UPGRADE_MINERAL_FACTOR_VA=0x6b08a8
+_UPGRADE_GAS_BASE_VA=0x6b0968
+_UPGRADE_GAS_FACTOR_VA=0x6b0828
+
+
+def _u8(reader,delta,address):
+    return reader.read(address+delta,1)[0]
+
+
+def _u16(reader,delta,address):
+    return struct.unpack('<H',reader.read(address+delta,2))[0]
+
+
+def _u32(reader,delta,address):
+    return struct.unpack('<I',reader.read(address+delta,4))[0]
+
+
+def _panel_upgrade(reader,delta,owner,upgrade):
+    """Exact 0x499E80 completed-level lookup for one upgrade id."""
+    if (type(owner) is not int or not 0<=owner<12 or
+            type(upgrade) is not int or not 0<=upgrade<61):
+        return 0
+    address=(0x50d018+46*owner+upgrade if upgrade<46
+             else 0x50f066+15*owner+upgrade)
+    return _u8(reader,delta,address)
+
+
+def read_button_cost(reader,delta,category,argument,owner=None):
+    """Read the 1.05 displayed button cost, or None when it has none.
+
+    Category 1 (train) and 5 (build) use the loaded unit cost tables; category 2
+    adds the current completed upgrade level to the upgrade cost; category 4 is
+    tech data; category 3 is the loaded energy table. Zero fields are omitted,
+    matching the renderer at 4A22BC. Disabled buttons clear all cost fields in
+    the native tooltip builder, so callers must only use this while enabled.
+    """
+    if type(category) is not int or type(argument) is not int:return None
+    cost={}
+    if category in (1,5):
+        if not 0<=argument<228:return None
+        cost['minerals']=_u16(reader,delta,_UNIT_MINERAL_COST_VA+2*argument)
+        cost['gas']=_u16(reader,delta,_UNIT_GAS_COST_VA+2*argument)
+        if category==1:
+            try:
+                flags=_u32(reader,delta,_UNIT_FLAGS_VA+4*argument)
+                type_flags=_u8(reader,delta,_UNIT_TYPE_FLAGS_VA+argument)
+                supply=((2 if flags&0x400 else 1)*
+                        _u8(reader,delta,_UNIT_SUPPLY_COST_VA+argument))>>1
+                if type_flags&7:cost['supply']=supply
+            except Exception:pass
+    elif category==2:
+        if not 0<=argument<61:return None
+        level=_panel_upgrade(reader,delta,owner,argument)
+        cost['minerals']=(_u16(reader,delta,_UPGRADE_MINERAL_BASE_VA+2*argument)+
+                          level*_u16(reader,delta,_UPGRADE_MINERAL_FACTOR_VA+2*argument))&0xffff
+        cost['gas']=(_u16(reader,delta,_UPGRADE_GAS_BASE_VA+2*argument)+
+                     level*_u16(reader,delta,_UPGRADE_GAS_FACTOR_VA+2*argument))&0xffff
+    elif category==4:
+        if not 0<=argument<44:return None
+        cost['minerals']=_u16(reader,delta,_TECH_MINERAL_COST_VA+2*argument)
+        cost['gas']=_u16(reader,delta,_TECH_GAS_COST_VA+2*argument)
+    elif category==3:
+        if not 0<=argument<44:return None
+        cost['energy']=_u16(reader,delta,_TECH_ENERGY_COST_VA+2*argument)
+    else:
+        return None
+    return {key:value for key,value in cost.items()
+            if type(value) is int and value>0} or None
+
+
+def read_button_disabled_text(text,reader,delta,record,category,argument,owner=None):
+    """Resolve the disabled requirement string exactly as 4A1E3C does.
+
+    The requirement is a plain stat_txt string at table+offset (no two-byte
+    command-button header). Category 2 adds the completed upgrade level to the
+    requirement id before resolving it. Text-budget exhaustion propagates.
+    """
+    if not record or type(category) is not int:return None
+    dis_id=_u16(reader,0,record+0x12)
+    if not dis_id:return None
+    if category==2:
+        dis_id+=_panel_upgrade(reader,delta,owner,argument)
+    table=_u32(reader,delta,0x68d344)
+    if not table:return None
+    count=_u16(reader,0,table)
+    if not count or not 1<=dis_id<=count:return None
+    offset=_u16(reader,0,table+2*dis_id)
+    if offset<2+count*2:return None
+    value=text.string(table+offset)
+    return value or None
+
+
 def read_own_card(reader,state,text):
     delta=state['game_base']-0x400000
     def read(va,n):return reader.read(va+delta,n)
@@ -179,7 +283,7 @@ def read_own_card(reader,state,text):
     if not table:return None
     count=struct.unpack('<H',reader.read(table,2))[0]
     node=struct.unpack('<I',reader.read(root+0x42,4))[0]
-    seen=set();slots=set();basic=[];skills=[];stamp=[]
+    seen=set();slots=set();basic=[];skills=[];production=[];research=[];stamp=[]
     while node:
         # The native command card has nine slots. Reject malformed lists rather
         # than truncating or allowing cycles/unbounded pointer traversal.
@@ -199,24 +303,41 @@ def read_own_card(reader,state,text):
             if offset<2+count*2:return None
             label=table+offset
             header=reader.read(label,2) # category zero is a header byte, not strlen
+            category=header[1]
+            if category>5:return None
             name=text.string(label+2)
             item={'slot':slot,'name':name,'enabled':not bool(flags&2)}
-            if header[1]==0:
+            if category==0:
                 action=struct.unpack_from('<I',button,8)[0]-delta
                 if action in BASIC_ACTIONS:basic.append(item)
                 else:
-                    item.pop('enabled')
+                    item.pop('enabled',None)
                     skills.append(item)
-            elif header[1]==3:
+            elif category in (1,5):
+                if action_var>=228:return None
+                item.pop('enabled',None)
+                production.append(item)
+            elif category==2:
+                if action_var>=61:return None
+                item.pop('enabled',None)
+                research.append(item)
+            elif category==3:
                 if action_var>=44:return None # native tech data has 44 entries
-                item.pop('enabled') # learned knowledge is not live readiness
+                item.pop('enabled',None) # learned knowledge is not live readiness
                 # The native disabled-button tooltip shows the research or
                 # requirement label and clears its cost fields (4A1DBA..1E9B).
-                if not flags&2 and read(0x6af338+state['panel_type'],1)[0]&7:
-                    cost=u16(0x69f548+2*action_var)
-                    # Native tooltip rendering skips zero cost fields (4A22BC).
-                    if cost:item['energy_cost']=cost
+                if not flags&2:
+                    try:
+                        if read(0x6af338+state['panel_type'],1)[0]&7:
+                            cost=u16(0x69f548+2*action_var)
+                            # Native tooltip rendering skips zero cost fields (4A22BC).
+                            if cost:item['energy_cost']=cost
+                    except Exception:pass
                 skills.append(item)
+            else: # category 4 is loaded tech data; 2/3 were handled above
+                if action_var>=44:return None
+                item.pop('enabled',None)
+                research.append(item)
         node=next_node
     if (u32(0x68ca50)!=root or u32(0x68d2f8)!=primary or u32(0x684940)!=gui or
             read(0x68c9dc,1)!=b'\0'):return None
@@ -225,4 +346,7 @@ def read_own_card(reader,state,text):
         if (struct.unpack_from('<I',raw,0)[0],struct.unpack_from('<H',raw,0x20)[0],
             struct.unpack_from('<I',raw,0x18)[0],struct.unpack_from('<I',raw,0x26)[0])!=(next_node,slot,flags,record):
             return None
-    return {'basic_commands':basic,'skills':skills}
+    card={'basic_commands':basic,'skills':skills}
+    if production:card['production_options']=production
+    if research:card['research_options']=research
+    return card

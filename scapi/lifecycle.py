@@ -6,9 +6,25 @@ claim individual menu inputs, verify effects, and bind a new game session.
 import json
 import math
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import time
+
+
+_OBJECTIVE_BULLET_PREFIX = re.compile(r'^[-*:：\s]+')
+_OBJECTIVE_RESIDUE = re.compile(
+    r'^(?:[sS]|(?:NEW\s+)?MISSION\s+OBJECTIVES?[:\s]*|OBJECTIVES?[:\s]*)$', re.IGNORECASE)
+
+
+def _valid_objective_text(value):
+    """Return cleaned objective text, or None for empty/header/"S" residue."""
+    if not isinstance(value, str):
+        return None
+    text = _OBJECTIVE_BULLET_PREFIX.sub('', value.strip()).strip()
+    if not text or _OBJECTIVE_RESIDUE.match(text):
+        return None
+    return text
 
 
 class Lifecycle:
@@ -171,9 +187,11 @@ class Lifecycle:
                         raise ValueError('unexpected process change')
                     if not evidence.get('old_tickets_rejected') or not evidence.get('collector_rebound'):
                         raise ValueError('old tickets invalidation + capture rebind required')
-                if op['kind']=='objectives' and (not isinstance(evidence.get('objectives'),list) or
-                        not evidence['objectives'] or any(not isinstance(x,str) or not x.strip() for x in evidence['objectives'])):
-                    raise ValueError('actually displayed objective text required')
+                if op['kind']=='objectives':
+                    objectives=evidence.get('objectives')
+                    if (not isinstance(objectives,list) or not objectives
+                            or any(_valid_objective_text(item) is None for item in objectives)):
+                        raise ValueError('actually displayed objective text required')
             mode=('rebind_required' if op['kind'] in ('load','restart') else 'gameplay') if outcome=='success' else ('outcome_unknown' if outcome=='unknown' else 'gameplay')
             if outcome=='failed' and not evidence.get('returned_to_game'):
                 mode='outcome_unknown'

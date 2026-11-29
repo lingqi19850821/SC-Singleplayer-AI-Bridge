@@ -52,7 +52,7 @@ def main(argv=None):
     parser.add_argument('--tcc', type=Path, required=True, help='existing 32-bit TinyCC executable')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'build/stage5')
     parser.add_argument('--visible-phase-diagnostic', action='store_true',
-                        help='optional v50/ABI28 diagnostic source candidate; default v53/ABI27')
+                        help='optional v50/ABI28 diagnostic source candidate; default v55/ABI27')
     args = parser.parse_args(argv)
     compiler = args.tcc.resolve(strict=True)
     output = args.output_dir.resolve()
@@ -61,10 +61,10 @@ def main(argv=None):
 
     stable = not args.visible_phase_diagnostic
     if stable:
-        dll = output / 'scapi_stage5_v53_stability.dll'
-        next_dll = output / 'scapi_stage5_v53_next_episode.dll'
-        loader = output / 'stage5_loader_v53_stability.exe'
-        next_loader = output / 'stage5_loader_v53_next_episode.exe'
+        dll = output / 'scapi_stage5_v55_stability.dll'
+        next_dll = output / 'scapi_stage5_v55_next_episode.dll'
+        loader = output / 'stage5_loader_v55_stability.exe'
+        next_loader = output / 'stage5_loader_v55_next_episode.exe'
         targets = (dll, next_dll, loader, next_loader)
     else:
         dll = output / 'scapi_stage5_v50_visible_phase_diagnostic.dll'

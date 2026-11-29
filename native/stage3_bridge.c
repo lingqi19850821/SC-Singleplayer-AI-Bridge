@@ -37,6 +37,9 @@ static DWORD original_iat_protection;
 static int action_clock_started;
 static DWORD WINAPI hooked_tick(void);
 #ifdef SCAPI_STAGE5
+/* One transient HUD redraw must not consume a command/card ticket. The serial
+   names the current mailbox request; the tick is the first suppressed frame. */
+static DWORD suppress_hold_serial=0xffffffffu,suppress_hold_start_tick;
 static void stage5_sample(void);
 static void stage5_menu_sample(void);
 static void stage5_terrain_sample(void);
@@ -324,6 +327,9 @@ static DWORD run_request(void) {
     if (SCAPI_State.operation==SC_DETACH) {
         DWORD old,tmp;
         PVOID volatile *slot=(PVOID volatile*)AT(0x4e5190);
+#ifdef SCAPI_STAGE5
+        suppress_hold_serial=0xffffffffu;suppress_hold_start_tick=0;
+#endif
 #ifdef SCAPI_STAGE4
         SCAPI_State.enable_actions=0;
 #ifdef SCAPI_STAGE5
@@ -343,7 +349,14 @@ static DWORD run_request(void) {
     }
 #ifdef SCAPI_STAGE4
     if(SCAPI_State.operation==SC_CAPTURE_START || SCAPI_State.operation==SC_CAPTURE_ACK ||
-       SCAPI_State.operation==SC_CAPTURE_STOP)return stage4_events_request();
+       SCAPI_State.operation==SC_CAPTURE_STOP) {
+#ifdef SCAPI_STAGE5
+        if(SCAPI_State.operation==SC_CAPTURE_STOP) {
+            suppress_hold_serial=0xffffffffu;suppress_hold_start_tick=0;
+        }
+#endif
+        return stage4_events_request();
+    }
 #endif
 #ifdef SCAPI_STAGE5
     if(SCAPI_State.operation==SC_MENU_STATE || SCAPI_State.operation==SC_MENU_OPEN ||
@@ -497,6 +510,9 @@ static DWORD WINAPI hooked_tick(void) {
     sample_lifecycle();
     if (caller==(DWORD)(uintptr_t)AT(0x446c2d)) {
         DWORD now=real_tick();
+#ifdef SCAPI_STAGE5
+        int suppress_timeout=0;
+#endif
         sample();
 #ifdef SCAPI_VISIBLE_PHASE_CANDIDATE
         stage5_visible_phase_sample(now);
@@ -515,9 +531,43 @@ static DWORD WINAPI hooked_tick(void) {
                 InterlockedExchange(&in_site,0);
                 return real_tick();
             }
+#ifdef SCAPI_STAGE5
+            if(SCAPI_State.operation==SC_CAPTURE_STOP ||
+               SCAPI_State.operation==SC_DETACH) {
+                suppress_hold_serial=0xffffffffu;suppress_hold_start_tick=0;
+            }
+            /* Card/cargo-dependent requests must wait for the real HUD rows,
+               never the cached identity, after a transient redraw. The retry
+               is non-blocking and charges no action cadence until it runs. */
+            if((SCAPI_State.operation==SC_COMMAND_CARD ||
+                SCAPI_State.operation==SC_COMMAND_BUTTON ||
+                SCAPI_State.operation==SC_ATTACK_POINT ||
+                SCAPI_State.operation==SC_PATROL_POINT ||
+                SCAPI_State.operation==SC_ATTACK_MINIMAP ||
+                SCAPI_State.operation==SC_PATROL_MINIMAP ||
+                SCAPI_State.operation==SC_UNLOAD_ONE) &&
+               game_ready()==SC_OK && SCAPI_State.selection_count>0 &&
+               U8(0x68c9dc) &&
+               (!is_player_action(SCAPI_State.operation) ||
+                (SCAPI_State.enable_actions && stage5_rate_valid()))) {
+                if(SCAPI_State.serial!=suppress_hold_serial) {
+                    suppress_hold_serial=SCAPI_State.serial;
+                    suppress_hold_start_tick=now;
+                }
+                if((DWORD)(now-suppress_hold_start_tick)<120u) {
+                    InterlockedExchange(&SCAPI_State.state,SC_REQUEST);
+                    InterlockedExchange(&in_site,0);
+                    return real_tick();
+                }
+                suppress_timeout=1;
+            }
+#endif
             SCAPI_State.executed_tick=now;
 #ifdef SCAPI_STAGE5
-            if(is_player_action(SCAPI_State.operation))stage5_rate_before();
+            if(is_player_action(SCAPI_State.operation) && !suppress_timeout)
+                stage5_rate_before();
+            if(suppress_timeout)SCAPI_State.result=SC_OBSERVATION_PENDING;
+            else
 #endif
             if (is_player_action(SCAPI_State.operation) && SCAPI_State.enable_actions &&
                 (!SCAPI_State.action_interval_ms || SCAPI_State.action_interval_ms>=0x80000000u

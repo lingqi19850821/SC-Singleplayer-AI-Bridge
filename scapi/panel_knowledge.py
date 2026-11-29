@@ -80,6 +80,13 @@ class PanelKnowledge:
           CREATE TABLE IF NOT EXISTS observed_panel_build_options_v1(
             scope TEXT,kind INTEGER,signature TEXT,PRIMARY KEY(scope,kind));
           CREATE INDEX IF NOT EXISTS observed_panel_build_kind_v1 ON observed_panel_build_options_v1(kind);
+          CREATE TABLE IF NOT EXISTS observed_unit_capabilities_v1(
+            scope TEXT NOT NULL,kind INTEGER NOT NULL,name TEXT,payload TEXT NOT NULL,
+            PRIMARY KEY(scope,kind));
+          CREATE INDEX IF NOT EXISTS observed_unit_capabilities_kind_v1
+            ON observed_unit_capabilities_v1(kind);
+          CREATE TABLE IF NOT EXISTS learned_unit_capabilities_v1(
+            kind INTEGER PRIMARY KEY,name TEXT,payload TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS pending_panel_observation_v1(
             receipt INTEGER PRIMARY KEY AUTOINCREMENT,scope TEXT,sequence INTEGER,payload TEXT,
             UNIQUE(scope,sequence));
@@ -144,6 +151,8 @@ class PanelKnowledge:
               CREATE TABLE IF NOT EXISTS shared.learned_unit_detector_v1(
                 kind INTEGER PRIMARY KEY CHECK(kind >= 0 AND kind < 228),
                 learned_at_utc TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS shared.learned_unit_capabilities_v1(
+                kind INTEGER PRIMARY KEY,name TEXT,payload TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS shared.learned_supply_v1(
                 kind INTEGER NOT NULL CHECK(kind >= 0 AND kind < 228),
                 raw INTEGER NOT NULL CHECK(raw >= 0 AND raw <= 255),
@@ -160,10 +169,25 @@ class PanelKnowledge:
 
     @staticmethod
     def _sanitize_card_items(items):
+        """Strip every transient card field, keeping only stable learned facts.
+
+        Live readiness, disabled-requirement text and displayed costs are
+        current-card properties. Skills retain a positive learned energy_cost;
+        old rows that include any transient field remain readable.
+        """
         if not isinstance(items, list):
             return items
-        return [{k: v for k, v in item.items() if k != 'enabled'} if isinstance(item, dict) else item
-                for item in items]
+        clean = []
+        for item in items:
+            if not isinstance(item, dict):
+                clean.append(item)
+                continue
+            row = {key: item[key] for key in ('slot', 'name') if key in item}
+            energy = item.get('energy_cost')
+            if type(energy) is int and energy > 0:
+                row['energy_cost'] = energy
+            clean.append(row)
+        return clean
 
     @classmethod
     def _merge_card_items(cls, old_items, new_items):
@@ -188,14 +212,15 @@ class PanelKnowledge:
     @classmethod
     def _merge_static_facts(cls, old_facts, new_facts):
         merged = dict(old_facts) if isinstance(old_facts, dict) else {}
+        card_keys = ('basic_commands', 'skills', 'production_options', 'research_options')
         for key, value in new_facts.items():
-            if key in ('basic_commands', 'skills'):
+            if key in card_keys:
                 merged[key] = cls._merge_card_items(merged.get(key), value)
             else:
                 merged[key] = value
         if 'build_options_status' in new_facts and 'build_options' not in new_facts:
             merged.pop('build_options', None)
-        for key in ('basic_commands', 'skills'):
+        for key in card_keys:
             if key in merged and key not in new_facts:
                 merged[key] = cls._merge_card_items(merged[key], None)
         return merged
@@ -289,13 +314,59 @@ class PanelKnowledge:
             self.db.executemany('DELETE FROM pending_public_reference_notice_v1 WHERE identity=?',
                                 ((value,) for value in identities))
 
-    def reference_read(self, *, token=None, cursor=None, limit=32):
+    def reference_read(self, *, token=None, cursor=None, name=None, limit=32):
+        if name is not None and (token is not None or cursor is not None):
+            return {'status':'rejected','reason':'invalid_reference_arguments','source':'knowledge'}
+        if name is not None:
+            if not isinstance(name,str) or not name:
+                return {'status':'not_learned','source':'knowledge','name':name}
+            try:
+                rows=self.db.execute(
+                    "SELECT token,payload FROM public_reference_v1 WHERE scope=? "
+                    "AND json_extract(payload,'$.name')=? ORDER BY token",
+                    (self.scope,name)).fetchall()
+            except sqlite3.DatabaseError:
+                rows=[]
+            if not rows:
+                matches=[]
+                for key,value in self.db.execute(
+                        'SELECT token,payload FROM public_reference_v1 '
+                        'WHERE scope=? ORDER BY token',(self.scope,)):
+                    try:payload=json.loads(value)
+                    except (TypeError,ValueError):continue
+                    stored=payload.get('name') if isinstance(payload,dict) else None
+                    if isinstance(stored,str) and stored.casefold()==name.casefold():
+                        matches.append((key,value))
+                rows=matches if len(matches)==1 else []
+            capabilities=self._capability_by_name(name)
+            if rows:
+                entry=json.loads(rows[0][1])
+                if capabilities is not None:
+                    entry={**entry,'unit_capabilities':capabilities}
+                return {'status':'ok','source':'knowledge',
+                        'applicability':'lawfully_observed_in_current_scope',
+                        'live_unit_snapshot':False,'entry':entry}
+            if capabilities is not None:
+                return {'status':'ok','source':'knowledge',
+                        'applicability':('lawfully_observed_in_current_scope'
+                                         if capabilities['status']=='current_mission'
+                                         else 'carried_from_prior_mission'),
+                        'live_unit_snapshot':False,
+                        'entry':{'token':capabilities['token'],
+                                 'name':capabilities['name'],
+                                 'unit_capabilities':capabilities}}
+            return {'status':'not_learned','source':'knowledge','name':name}
         if token is not None:
             row=self.db.execute('SELECT payload FROM public_reference_v1 WHERE scope=? AND token=?',
                                 (self.scope,token)).fetchone()
             if row is None:return {'status':'not_learned','source':'knowledge','token':token}
+            entry=json.loads(row[0])
+            kind=self.kind_for_token(token)
+            capabilities=self.unit_capabilities(kind) if kind is not None else None
+            if capabilities is not None:
+                entry={**entry,'unit_capabilities':capabilities}
             return {'status':'ok','source':'knowledge','applicability':'lawfully_observed_in_current_scope',
-                    'live_unit_snapshot':False,'entry':json.loads(row[0])}
+                    'live_unit_snapshot':False,'entry':entry}
         if cursor is not None and not self.db.execute('SELECT 1 FROM public_reference_v1 WHERE scope=? AND token=?',
                                                       (self.scope,cursor)).fetchone():
             return {'status':'rejected','reason':'invalid_reference_cursor','source':'knowledge'}
@@ -462,6 +533,9 @@ class PanelKnowledge:
             return True
         if (self.has_historical_nonempty_build_options(kind) and
                 not self.has_current_scope_build_options(kind)):
+            return True
+        if (self.has_historical_nonempty_unit_capabilities(kind) and
+                not self.has_current_scope_unit_capabilities(kind)):
             return True
         return False
 
@@ -735,11 +809,16 @@ class PanelKnowledge:
         return None
 
     def skills(self, kind, current=None, learn=False):
+        raw=current
+        if isinstance(current, tuple):
+            current=list(current)
+        current=self._sanitize_card_items(current)
         signature=self.canonical(current)
         if learn:
             self.db.execute('INSERT OR IGNORE INTO learned_panel_skills_v3 VALUES(?,?)',
                             (kind,signature))
-            names = [(kind,item['slot'],item['name']) for item in current or () if 'name' in item]
+            names = [(kind,item['slot'],item['name']) for item in current or ()
+                     if isinstance(item, dict) and 'name' in item]
             self.db.executemany('INSERT OR IGNORE INTO learned_panel_skill_name_v1 VALUES(?,?,?)', names)
             if self._shared_attached:
                 self.db.execute('INSERT OR IGNORE INTO shared.learned_panel_skills_v3 VALUES(?,?)',
@@ -751,6 +830,16 @@ class PanelKnowledge:
         if not known and self._shared_attached:
             known=self.db.execute('SELECT 1 FROM shared.learned_panel_skills_v3 WHERE kind=? AND signature=?',
                                   (kind,signature)).fetchone() is not None
+        # Old stores may have learned a signature before transient fields were
+        # stripped. Reuse it, but only publish the sanitized current items.
+        if not known and raw is not current:
+            legacy=self.canonical(raw)
+            if legacy!=signature:
+                known=self.db.execute('SELECT 1 FROM learned_panel_skills_v3 WHERE kind=? AND signature=?',
+                                      (kind,legacy)).fetchone() is not None
+                if not known and self._shared_attached:
+                    known=self.db.execute('SELECT 1 FROM shared.learned_panel_skills_v3 WHERE kind=? AND signature=?',
+                                          (kind,legacy)).fetchone() is not None
         return (current,True) if known else (None,False)
 
     def learn_skill_names(self,kind,skills):
@@ -825,6 +914,286 @@ class PanelKnowledge:
         historical['options']=[{**item,'availability':'unverified_in_current_mission'}
                                for item in historical.get('options') or ()]
         return historical
+
+    @classmethod
+    def _capability_lists(cls,payload):
+        if isinstance(payload,str):
+            try:payload=json.loads(payload)
+            except (TypeError,ValueError):return None
+        if not isinstance(payload,dict):return None
+        return {key:(cls._sanitize_card_items(payload.get(key))
+                     if isinstance(payload.get(key),list) else [])
+                for key in ('production_options','research_options','skills','build_options')}
+
+    @classmethod
+    def _capability_has_options(cls,payload):
+        values=cls._capability_lists(payload)
+        return bool(values and any(values.values()))
+
+    @staticmethod
+    def _capability_replaced_history(payload):
+        if isinstance(payload,str):
+            try:payload=json.loads(payload)
+            except (TypeError,ValueError):return False
+        return bool(isinstance(payload,dict) and
+                    payload.get('replaced_nonempty_history') is True)
+
+    @staticmethod
+    def _merge_build_options(old_items,new_items):
+        merged=[];seen=set()
+        for items in (old_items,new_items):
+            if not isinstance(items,list):continue
+            for item in items:
+                if not isinstance(item,dict):continue
+                name=item.get('name')
+                if not isinstance(name,str) or not name or name in seen:continue
+                seen.add(name);merged.append({'name':name})
+        return merged
+
+    def _capability_result(self,kind,name,status,values):
+        result={'token':self.token('type',kind),
+                'name':name if name is not None else self._catalog_name(kind),
+                'status':status}
+        present=False
+        for key in ('production_options','research_options','skills','build_options'):
+            value=values.get(key) if isinstance(values,dict) else None
+            if isinstance(value,list) and value:
+                result[key]=list(value);present=True
+        if not present and status=='current_mission':
+            for key in ('production_options','research_options','skills','build_options'):
+                result[key]=[]
+        return result
+
+    @staticmethod
+    def _is_cancel_item(item):
+        return (isinstance(item,dict) and isinstance(item.get('name'),str)
+                and 'cancel' in item['name'].lower())
+
+    @staticmethod
+    def _card_commands(card):
+        commands=[]
+        if isinstance(card,dict):
+            for key in ('basic_commands','skills'):
+                value=card.get(key)
+                if isinstance(value,list):commands.extend(value)
+        return commands
+
+    @classmethod
+    def _card_is_airborne(cls,card):
+        """A lifted building hides part of its card; never learn that snapshot."""
+        return any(
+            isinstance(item,dict) and isinstance(item.get('name'),str) and
+            (item['name'].lower()=='land' or
+             item['name'].lower().endswith(' - land') or
+             item['name'].lower().startswith('land '))
+            for item in cls._card_commands(card))
+
+    @classmethod
+    def _merge_capability_material(cls,payload,production,research,builds,skills=None):
+        """Union one durable row with this mission's cumulative options."""
+        existing=cls._capability_lists(payload) or {
+            'production_options':[],'research_options':[],'skills':[],'build_options':[]}
+        return {'production_options':cls._merge_card_items(
+                    existing['production_options'],production),
+                'research_options':cls._merge_card_items(
+                    existing['research_options'],research),
+                'skills':cls._merge_card_items(
+                    existing['skills'],skills),
+                'build_options':cls._merge_build_options(
+                    existing['build_options'],builds)}
+
+    def observe_unit_capabilities(self,kind,*,name=None,card=None,build_options=None,
+                                  work_progress=None):
+        """Persist one current-mission capability card without transient flags."""
+        if isinstance(card,dict):
+            production=self._merge_card_items(None,card.get('production_options'))
+            research=self._merge_card_items(None,card.get('research_options'))
+            skills=self._merge_card_items(None,card.get('skills'))
+            # Cancellation buttons are transient in-progress/submenu controls,
+            # never a capability skill. Exact-card skill learning still uses
+            # skills() unchanged; this filter applies only to capability rows.
+            if isinstance(skills,list):
+                skills=[item for item in skills
+                        if not self._is_cancel_item(item)]
+        else:
+            production=research=skills=None
+        builds=(self._merge_build_options(None,build_options)
+                if isinstance(build_options,list) else None)
+        if card is None and builds is None:return None
+        if self._card_is_airborne(card):return None
+        if (isinstance(card,dict) and not production and not research
+                and not skills and not builds):
+            all_commands=self._card_commands(card)
+            cancel_only=(bool(all_commands) and all(
+                self._is_cancel_item(item) for item in all_commands))
+            if work_progress is not None or cancel_only:return None
+        production=production if isinstance(production,list) else []
+        research=research if isinstance(research,list) else []
+        skills=skills if isinstance(skills,list) else []
+        row=self.db.execute('SELECT name,payload FROM main.observed_unit_capabilities_v1 '
+                            'WHERE scope=? AND kind=?',(self.scope,kind)).fetchone()
+        replaced_history=False
+        if row is None:
+            existing_name=None
+            merged_production=production
+            merged_research=research
+            merged_skills=skills
+            merged_builds=builds or []
+        else:
+            existing_name=row[0]
+            replaced_history=self._capability_replaced_history(row[1])
+            existing=self._capability_lists(row[1]) or {
+                'production_options':[],'research_options':[],'skills':[],
+                'build_options':[]}
+            merged_production=self._merge_card_items(
+                existing['production_options'],production)
+            merged_research=self._merge_card_items(
+                existing['research_options'],research)
+            merged_skills=self._merge_card_items(existing['skills'],skills)
+            merged_builds=self._merge_build_options(existing['build_options'],builds)
+        material={'production_options':merged_production,
+                  'research_options':merged_research,
+                  'skills':merged_skills,
+                  'build_options':merged_builds}
+        if not (merged_production or merged_research or merged_skills or merged_builds):
+            replaced_history=(replaced_history or
+                              self.has_historical_nonempty_unit_capabilities(kind))
+            if replaced_history:material['replaced_nonempty_history']=True
+        resolved_name=name or existing_name or self._catalog_name(kind)
+        payload=self.canonical(material)
+        self.db.execute('INSERT OR REPLACE INTO main.observed_unit_capabilities_v1 '
+                        '(scope,kind,name,payload) VALUES(?,?,?,?)',
+                        (self.scope,kind,resolved_name,payload))
+        learned_name=resolved_name
+        main_learned=self.db.execute(
+            'SELECT name,payload FROM main.learned_unit_capabilities_v1 WHERE kind=?',
+            (kind,)).fetchone()
+        shared_learned=(self.db.execute(
+            'SELECT name,payload FROM shared.learned_unit_capabilities_v1 WHERE kind=?',
+            (kind,)).fetchone() if self._shared_attached else None)
+        if not learned_name and main_learned is not None:
+            learned_name=main_learned[0]
+        if not learned_name and shared_learned is not None:
+            learned_name=shared_learned[0]
+        main_union=self._merge_capability_material(
+            main_learned[1] if main_learned is not None else None,
+            merged_production,merged_research,merged_builds,merged_skills)
+        if any(main_union.values()):
+            self.db.execute('INSERT OR REPLACE INTO main.learned_unit_capabilities_v1 '
+                            '(kind,name,payload) VALUES(?,?,?)',
+                            (kind,learned_name,self.canonical(main_union)))
+        if self._shared_attached:
+            shared_union=self._merge_capability_material(
+                shared_learned[1] if shared_learned is not None else None,
+                merged_production,merged_research,merged_builds,merged_skills)
+            if any(shared_union.values()):
+                self.db.execute('INSERT OR REPLACE INTO shared.learned_unit_capabilities_v1 '
+                                '(kind,name,payload) VALUES(?,?,?)',
+                                (kind,learned_name,self.canonical(shared_union)))
+        return None
+
+    def has_current_scope_unit_capabilities(self,kind):
+        return self.db.execute(
+            'SELECT 1 FROM main.observed_unit_capabilities_v1 '
+            'WHERE scope=? AND kind=? LIMIT 1',(self.scope,kind)).fetchone() is not None
+
+    def has_historical_nonempty_unit_capabilities(self,kind):
+        for (payload,) in self.db.execute(
+                'SELECT payload FROM main.observed_unit_capabilities_v1 '
+                'WHERE scope<>? AND kind=?',(self.scope,kind)):
+            if self._capability_has_options(payload):return True
+        for schema in self._learning_schemas():
+            row=self.db.execute(
+                f'SELECT payload FROM {schema}.learned_unit_capabilities_v1 WHERE kind=?',
+                (kind,)).fetchone()
+            if row is not None and self._capability_has_options(row[0]):return True
+        return False
+
+    def _historical_cumulative_capabilities(self,kind):
+        """Union every other mission's observed and learned options for one kind."""
+        name=None
+        values={'production_options':[],'research_options':[],'skills':[],
+                'build_options':[]}
+        rows=list(self.db.execute(
+            'SELECT name,payload FROM main.observed_unit_capabilities_v1 '
+            'WHERE scope<>? AND kind=? ORDER BY rowid',(self.scope,kind)))
+        for schema in self._learning_schemas():
+            rows.extend(self.db.execute(
+                f'SELECT name,payload FROM {schema}.learned_unit_capabilities_v1 '
+                'WHERE kind=?',(kind,)))
+        for row_name,payload in rows:
+            if isinstance(row_name,str) and row_name:name=row_name
+            lists=self._capability_lists(payload)
+            if not lists:continue
+            values['production_options']=self._merge_card_items(
+                values['production_options'],lists['production_options'])
+            values['research_options']=self._merge_card_items(
+                values['research_options'],lists['research_options'])
+            values['skills']=self._merge_card_items(
+                values['skills'],lists['skills'])
+            values['build_options']=self._merge_build_options(
+                values['build_options'],lists['build_options'])
+        return name,values
+
+    @staticmethod
+    def _capability_names(items):
+        return {item['name'] for item in items or ()
+                if isinstance(item,dict) and isinstance(item.get('name'),str)}
+
+    @classmethod
+    def _unavailable_options(cls,current,historical):
+        """Options seen in prior missions that this mission's card no longer shows."""
+        unavailable={}
+        for key in ('production_options','research_options','skills','build_options'):
+            present=cls._capability_names(current.get(key))
+            missing=[item for item in historical.get(key,())
+                     if isinstance(item,dict) and isinstance(item.get('name'),str)
+                     and item['name'] not in present]
+            if missing:unavailable[key]=missing
+        return unavailable
+
+    def unit_capabilities(self,kind):
+        hist_name,hist_values=self._historical_cumulative_capabilities(kind)
+        row=self.db.execute('SELECT name,payload FROM main.observed_unit_capabilities_v1 '
+                            'WHERE scope=? AND kind=?',(self.scope,kind)).fetchone()
+        if row is None:
+            if any(hist_values.values()):
+                return self._capability_result(kind,hist_name,'prior_mission',hist_values)
+            return None
+        values=self._capability_lists(row[1]) or {
+            'production_options':[],'research_options':[],'skills':[],
+            'build_options':[]}
+        if not (any(values.values()) or any(hist_values.values())):
+            return None
+        result=self._capability_result(
+            kind,row[0] or hist_name,'current_mission',values)
+        unavailable=self._unavailable_options(values,hist_values)
+        if unavailable:
+            result['unavailable_in_current_mission']=unavailable
+        return result
+
+    def all_unit_capabilities(self):
+        kinds=set()
+        for schema in self._learning_schemas():
+            kinds.update(kind for (kind,) in self.db.execute(
+                f'SELECT DISTINCT kind FROM {schema}.learned_unit_capabilities_v1')
+                if type(kind) is int)
+        kinds.update(kind for (kind,) in self.db.execute(
+            'SELECT DISTINCT kind FROM main.observed_unit_capabilities_v1')
+            if type(kind) is int)
+        rows=[self.unit_capabilities(kind) for kind in kinds]
+        rows=[row for row in rows if row is not None]
+        rows.sort(key=lambda row:((row.get('name') or '').casefold(),row['token']))
+        return rows
+
+    def _capability_by_name(self,name):
+        rows=self.all_unit_capabilities()
+        exact=[row for row in rows if row.get('name')==name]
+        if exact:return exact[0]
+        folded=name.casefold()
+        matches=[row for row in rows
+                 if isinstance(row.get('name'),str) and row['name'].casefold()==folded]
+        return matches[0] if len(matches)==1 else None
 
     def queue_observation(self,sequence,payload):
         """Inside the learning transaction, before releasing native storage."""

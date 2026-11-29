@@ -16,8 +16,9 @@ from .actions import SelectionTicket
 from .stage5 import ButtonTicket, TargetTicket, ProductionTicket, CargoTicket
 from .tips import TipsRuntime
 from .experience import AUTHOR_ROLES, ExperienceStore
-from .automatic_information import INFORMATION_OPS
+from .automatic_information import INFORMATION_OPS, text_read
 from .wire_identity import normalize_identity
+from tools.stage3_client import MailboxBusyError
 
 
 def _now():
@@ -467,6 +468,67 @@ class ReadyRuntime:
         self.record({'supply_depot_guard':'reserved_one_new_intent', 'run_ref':self.run_ref})
         return None
 
+    @staticmethod
+    def _cache_enabled_buttons(rows):
+        """Index only actionable rows by their complete current button ticket."""
+        cached = {}
+        for row in rows if isinstance(rows, list) else ():
+            if not isinstance(row, dict) or row.get('enabled') is not True:
+                continue
+            button = row.get('button')
+            if isinstance(button, dict):
+                cached[tuple(sorted(button.items()))] = row
+        return cached
+
+    @staticmethod
+    def _card_generation(card, slot):
+        """Read the observed card generation from the current card evidence."""
+        value = card.get('card_generation')
+        if type(value) is int:
+            return value
+        generations = set()
+        for row in card.get('buttons') if isinstance(card.get('buttons'), list) else ():
+            if not isinstance(row, dict):
+                continue
+            button = row.get('button')
+            generation = button.get('card_generation') if isinstance(button, dict) else None
+            if type(generation) is not int:
+                continue
+            if row.get('slot') == slot:
+                return generation
+            generations.add(generation)
+        return generations.pop() if len(generations) == 1 else None
+
+    def _refresh_button_ticket(self, button):
+        """One current-card reread for this exact selection identity.
+
+        A cache miss can simply mean an intervening camera/group/order operation
+        cleared the last card. It is not evidence that the explicit ticket is
+        stale. The reread never resubmits the button itself.
+        """
+        selection = SelectionTicket(button.pid, button.process_creation,
+                                    button.epoch, button.generation, button.count)
+        try:
+            card = text_read(lambda **kw: self.api.command_card(selection, **kw),
+                             encoding='cp1252')
+        except MailboxBusyError:
+            return None, {'status':'rejected', 'reason':'busy',
+                          'command_sent':False, 'automatic_retry':False}
+        if not isinstance(card, dict):
+            return None, {'status':'outcome_unknown', 'automatic_retry':False}
+        if card.get('status') != 'observed':
+            return None, card
+        self.buttons = self._cache_enabled_buttons(card.get('buttons'))
+        row = self.buttons.get(tuple(sorted(asdict(button).items())))
+        if row is not None:
+            return row, None
+        generation = self._card_generation(card, button.slot)
+        if generation is not None and generation != button.card_generation:
+            return None, {'status':'rejected', 'reason':'stale_command',
+                          'command_sent':False, 'automatic_retry':False}
+        return None, {'status':'rejected', 'reason':'command_unavailable',
+                      'command_sent':False, 'automatic_retry':False}
+
     def dispatch(self, op, args):
         if {'tutorial_depot_limit','tutorial_new_depot_intents'} & set(args):
             raise ValueError('Tutorial budgets are host configuration only')
@@ -511,12 +573,15 @@ class ReadyRuntime:
             self.buttons.clear()
             result = api.command_card(ticket(args.pop('ticket'), SelectionTicket), **args)
             if result.get('status') == 'observed':
-                self.buttons = {tuple(sorted(row['button'].items())):row
-                                for row in result['buttons'] if row['enabled']}
+                self.buttons = self._cache_enabled_buttons(result.get('buttons'))
             return result
         if op == 'activate_button':
             button = ticket(args.pop('button'), ButtonTicket)
             row = self.buttons.get(tuple(sorted(asdict(button).items())))
+            if row is None:
+                row, rejection = self._refresh_button_ticket(button)
+                if rejection is not None:
+                    return rejection
             if row is None:
                 return {'status':'rejected', 'reason':'read_current_enabled_command_card'}
             denied = self._reserve_depot(row)
