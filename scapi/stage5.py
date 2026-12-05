@@ -98,7 +98,7 @@ class Stage5(Stage4):
         # Stage4 drains any completed automatic panel and resubmits this
         # definite unexecuted action at most once. A second pending reply is
         # not submitted again; action_result turns it into an explicit
-        # command_sent=false rejection instead of a key/observation claim.
+        # command_sent=false rejection.
         return super()._request(op,x,y,epoch,selection,**kwargs)
 
     def drain_observations(self,*,encoding='cp1252'):
@@ -538,7 +538,7 @@ class Stage5(Stage4):
         return resource_snapshot(self._client,self._epoch)
 
     def remembered_buildings(self,*,limit,text_budget_bytes,cursor=None):
-        """Read learned building history; a historical record never proves life."""
+        """Read previously observed buildings and their last recorded positions."""
         if self._client.peek()['epoch']!=self._epoch:
             return {'status':'rejected','reason':'stale_epoch'}
         result=self._building_memory.query(limit=limit,text_budget_bytes=text_budget_bytes,
@@ -555,10 +555,8 @@ class Stage5(Stage4):
             return result
         state=self._client.peek();kind=state['panel_type']
         rules=self._supply.snapshot()
-        # Learn fixed capacity on a named own provider selection. A positive
-        # DAT byte alone is insufficient: generic unit panels do not render
-        # provided supply. This is a provider-capable handler gate, not a claim
-        # that its supply line remains visible in every busy/cargo panel mode.
+        # Learn fixed capacity from a named, owned selection with a supply-provider
+        # panel handler. The panel mode determines which lines are visible.
         if not 0<=kind<228 or not rules[kind]:return result
         base=state['game_base'];pool=base+(0x5b2e68-0x400000)
         dispatch=self._client.reader.read(base+(0x4f7990-0x400000)+kind*12,12)
@@ -693,10 +691,10 @@ class Stage5(Stage4):
             'progress':'A lawful selected own panel can report work_progress.percent from its actual visible progress bar after the detail interval. It has no remaining-time estimate. Offscreen own work exposes verified project/queue names, never hidden progress or timers.',
             'selection':'Actual native selection has at most twelve members. Its ticket remains valid across camera movement when selection identity is unchanged. Orders require own actors; targets obey current viewport/minimap conditions. HUD activate_button train/research/upgrade/skill/Addon-mode initiation requires the actual own unit or building currently selected; the camera need not be over it. select_at/select_box and ground target clicks still require target coordinates inside the current viewport.',
             'budget':'Camera, selection and native commands/cancellations share the configured action interval, at least 334ms and at most three operations per second. Automatic information and learning consume no game action. Sequential cancellation charges each actual entry.',
-            'terrain':'Terrain uses world pixels, 32-pixel tiles and 8-pixel walk cells. Geometry, current occupancy and last-observed fog state have distinct evidence and timestamps. Unknown remains unknown. Height levels and terrain categories are separate. Walkability is not a route or unit-clearance guarantee.',
+            'terrain':'Terrain uses world pixels, 32-pixel tiles and 8-pixel walk cells. Geometry, current occupancy and last-observed fog state have distinct evidence and timestamps. Unknown remains unknown. Height levels and terrain categories are separate. Walkability describes individual cells. Check the route and the unit footprint separately.',
             'placement':'Preview exists only during a real pending placement and describes main/Addon footprints plus engine_click_point. valid describes buildability, not route clearance. Explored-fog valid=null/can_issue_target=true leaves dynamic revalidation to native arrival. Unexplored or UI-obscured placement remains unavailable.',
             'history':'Building history preserves lawful past sightings. currently_observed never asserts hidden survival or destruction. Host change cursors are separate from paged history cursors; persistence/capture failures are explicit.',
-            'weapon_feedback':'Qualified onscreen own impacts can include concrete weapon name/token; offscreen warnings disclose neither weapon nor attacker. Impacts do not identify the attacker or prove final HP loss. Learned associations reuse only after current rule/mapping/known-label checks; no encyclopedia is preloaded.',
+            'weapon_feedback':'Qualified onscreen own impacts can include concrete weapon name/token; offscreen warnings disclose neither weapon nor attacker. Read the selected unit panel for current HP. Learned associations reuse only after current rule/mapping/known-label checks; no encyclopedia is preloaded.',
             'resources':'Own HUD minerals/gas and displayed race supply are automatically observed. Learned supply_provided is fixed type capacity, distinct from player total/remaining supply.',
             'groups':'Native group slots0..9 preserve eligible actual own members. select_group and focus_selected are distinct charged selection/camera actions.',
             'view_bookmarks':'Slots2,3,4 store labeled camera bookmarks in the current session. save replaces a slot; recall is a charged camera action.',

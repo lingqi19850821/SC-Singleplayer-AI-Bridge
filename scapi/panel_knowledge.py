@@ -1,7 +1,6 @@
 """Learned panel values persist; observed owner grades belong to one run.
 
-Rule profiles are private applicability checks, never a source of new knowledge.
-Old unprofiled records are retained but cannot prove cross-map applicability.
+Private rule profiles determine where a learned fact applies. Legacy records are retained.
 """
 import hashlib
 import codecs
@@ -726,7 +725,7 @@ class PanelKnowledge:
         return False
 
     def is_owned_card_known(self, kind):
-        """Owned-card truth; legacy rows require skills proof to avoid non-owned."""
+        """Check for a learned owned card. Legacy records require both full unit knowledge and a learned skill panel."""
         schemas=self._learning_schemas()
         if any(self._has_kind_row(schema, 'learned_unit_owned_known_v1', kind)
                for schema in schemas):
@@ -900,9 +899,8 @@ class PanelKnowledge:
         for schema in self._learning_schemas():
             if not self._learning_table_exists(schema,'learned_supply_v1'):
                 continue
-            # A durable profile may hold several map-specific raw facts for one
-            # kind; the deterministic last-raw amount is a summary, not a claim
-            # about the current mission's loaded rule.
+            # A profile can contain multiple map-specific values for one kind.
+            # Select the amount for the highest raw value to keep the summary stable.
             row=self.db.execute(
                 f'SELECT amount FROM {schema}.learned_supply_v1 WHERE kind=? '
                 'ORDER BY raw DESC LIMIT 1',(kind,)).fetchone()

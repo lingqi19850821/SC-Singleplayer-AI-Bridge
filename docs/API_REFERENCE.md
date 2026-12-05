@@ -690,7 +690,7 @@ Return only the allowed public fields of one captured nuclear event.
 
 Marker color encodes a capture-local public serial and an own/not-own bit;
 it contains no raw actor identity, player index, pointer or native slot.
-No-longer-current is not a claim of cancellation, impact or destruction.
+A no-longer-current event identifies the previous marker by its token and relation.
 
 ## scapi.observation_budget
 
@@ -924,7 +924,7 @@ Stats are complete for any relation; legacy full markers still count.
 is_owned_card_known(self, kind)
 ```
 
-Owned-card truth; legacy rows require skills proof to avoid non-owned.
+Check for a learned owned card. Legacy records require both full unit knowledge and a learned skill panel.
 
 ```python
 has_historical_nonempty_build_options(self, kind)
@@ -1329,7 +1329,7 @@ selected_panel_result(reply, knowledge=None, card=None, profiles=None, weapon_na
 control_state(self)
 ```
 
-Current control ownership; subtitles alone never imply a lock.
+Read current control ownership from the active game state.
 
 ```python
 __init__(self, pid, *, knowledge_path=None, shared_knowledge_path=None, knowledge_mode='official_standard')
@@ -1570,7 +1570,7 @@ Current own HUD resource/supply counters; free, read-only, no learning.
 remembered_buildings(self, *, limit, text_budget_bytes, cursor=None)
 ```
 
-Read learned building history; a historical record never proves life.
+Read previously observed buildings and their last recorded positions.
 
 ```python
 selected_panel(self, ticket, *, learn_details=False, text_budget_bytes=None, encoding=None)
@@ -1756,9 +1756,9 @@ selected_supply_type(snapshot, expected_kind, expected_owner)
 
 Pure mirror of target 424AD0/43BBB0 on an authorized selected CUnit.
 
-Root must establish ownership and recheck epoch, selection generation,
-selected pointer and ownership around its snapshot. This never calls native
-functions and cannot establish that an arbitrary snapshot was legal to read.
+The caller verifies ownership and checks the epoch, selection generation
+and selected pointer before and after the snapshot. This function reads
+the supplied bytes.
 
 ```python
 normalize_selected_supply(unit_snapshot, rawtable, *, expected_kind=None, expected_owner=None)

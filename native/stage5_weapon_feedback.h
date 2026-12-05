@@ -63,8 +63,7 @@ static int stage5_attack_location(BYTE *u,S5AttackLocation *out) {
             max_x,max_y,&out->camera_x,&out->camera_y))return 0;
     out->pixel_x=SCAPI_State.minimap_left+cell_x;out->pixel_y=SCAPI_State.minimap_top+cell_y;
     if((DWORD)out->pixel_x>1023 || (DWORD)out->pixel_y>1023)return 0;
-    /* An obstructed or undetectable anchor is not evidence of being outside
-       the camera. Only a wholly disjoint own footprint establishes that. */
+    /* Mark an own unit as offscreen only when its entire footprint is outside the viewport. */
     extent=(short*)(AT(0x6af898)+type*8u);
     view_w=(int)(tiles_x*32u)-max_x;view_h=(int)(tiles_y*32u)-max_y;
     if(camera_x<0 || camera_y<0 || camera_x>max_x || camera_y>max_y || !readable(extent,8) ||

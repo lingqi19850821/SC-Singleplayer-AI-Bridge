@@ -418,7 +418,7 @@ static DWORD stage5_terrain_request(void) {
     }
     /* Positive observed ground occupancy only. Reuse the same attention,
        detection and hit-test qualification as the public scene; raw occupied
-       tile flags are never read for this output. Empty does not mean clear. */
+       tile flags are never read for this output. */
     if(terrain_view.ready)for(i=0;i<1700;++i) {
         ScapiSceneTrack *track=&scene_tracks[i];
         BYTE *u=AT(0x5b2e68)+i*0x148u,*sp;short *edges;

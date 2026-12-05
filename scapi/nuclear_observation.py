@@ -11,7 +11,7 @@ def nuclear_event(kind, *, color, x, y):
 
     Marker color encodes a capture-local public serial and an own/not-own bit;
     it contains no raw actor identity, player index, pointer or native slot.
-    No-longer-current is not a claim of cancellation, impact or destruction.
+    A no-longer-current event identifies the previous marker by its token and relation.
     """
     if kind == 12:
         if (color, x, y) != (0, 0, 0):

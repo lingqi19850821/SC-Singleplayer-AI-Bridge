@@ -57,7 +57,7 @@ static void s5_grid_blockers(const S5PlacementGrid *g,const BYTE *tiles,BYTE *bl
         r=min(g->camera_x+(int)g->width-1,x+edge[2]);b=min(g->camera_y+(int)g->height-1,y+edge[3]);
         if(l>r || t>b)continue;
         /* A refinery's geyser is the intended target. Addon placement may
-           move mobile units away, so only grounded structures prove a block. */
+           move mobile units away, so only grounded structures count as blockers here. */
         if(u!=188 || (main!=110 && main!=149 && main!=157))
             s5_grid_overlap(g,tiles,blocked,main_shape,g->main_width/32,g->main_height/32,l,t,r,b);
         if(g->dual && (U32(0x6b0358+4*u)&1u))

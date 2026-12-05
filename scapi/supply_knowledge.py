@@ -36,9 +36,9 @@ def _table(value):
 def selected_supply_type(snapshot, expected_kind, expected_owner):
     """Pure mirror of target 424AD0/43BBB0 on an authorized selected CUnit.
 
-    Root must establish ownership and recheck epoch, selection generation,
-    selected pointer and ownership around its snapshot. This never calls native
-    functions and cannot establish that an arbitrary snapshot was legal to read.
+    The caller verifies ownership and checks the epoch, selection generation
+    and selected pointer before and after the snapshot. This function reads
+    the supplied bytes.
     """
     if not isinstance(snapshot, (bytes, bytearray, memoryview)) or len(snapshot) != 0x148:
         raise RuntimeError('invalid selected-unit snapshot')

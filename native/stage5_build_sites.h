@@ -108,7 +108,7 @@ static DWORD stage5_build_sites_request(void) {
     if(right-left+1>21 || bottom-top+1>14)return SC_INCOMPATIBLE_STATE;
     /* A flying building placing its own single footprint is the game's Land
        preview. Worker construction and combined parent+Addon stay on their
-       own paths. A remembered Land button cannot establish an active ticket. */
+       own paths. */
     landing=stage5_mode()==3 && !U32(0x653a28) && U16(0x653a3a)==kind &&
             (U32(0x6b0358+4*kind)&1u) && (*(DWORD*)(actor+0xdc)&4u);
     total=sizeof(S5BuildSites);

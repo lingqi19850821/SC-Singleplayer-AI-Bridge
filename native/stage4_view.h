@@ -35,7 +35,7 @@ static int stage4_ensnare_visual(BYTE *sp) {
     if(!readable(sp,0x24) || !*(BYTE**)(sp+0x1c))return 0;
     image=S4_VISUAL_FIND_IMAGE(sp,0x180u,0x182u);
     /* These are the actual green images created/removed at 43E3FC/43E33D.
-       A hidden or wholly clipped image does not establish a visible effect. */
+       Count the effect only while part of the image is visible. */
     return readable(image,0x2c) && *(WORD*)(image+8)>=0x180u &&
         *(WORD*)(image+8)<=0x182u && !(*(WORD*)(image+0xc)&0x40u) &&
         *(short*)(image+0x28)>0 && *(short*)(image+0x2a)>0;

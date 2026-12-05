@@ -133,8 +133,8 @@ static void stage5_own_mission_item_position(BYTE *u,DWORD local,ScapiOwnUnit *i
     BYTE *worker=*(BYTE**)(u+0xd4),*source;
     DWORD type,status;
     if(!worker) {
-        /* On drop the game places the item before clearing both links. A
-           hidden sprite by itself cannot establish a current ground position. */
+        /* On drop the game places the item before clearing both links.
+           Report the ground position once the item is unloaded and visible. */
         if(!(item->flags&S5_OWN_LOADED) && !((*(BYTE**)(u+12))[14]&0x20u) &&
            stage5_own_position(u,&item->x,&item->y))item->flags|=S5_OWN_POSITION;
         return;

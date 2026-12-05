@@ -121,8 +121,7 @@ def _markers(colors, width, height, left, top, scale):
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
         x, y = min(points, key=lambda pt: ((pt[0] - cx) ** 2 + (pt[1] - cy) ** 2,
                                           pt[1], pt[0]))
-        # The ring lets callers find isolated marks surrounded by dark display;
-        # it is a visible pixel count, never a claim about true fog or ownership.
+        # Count visible dark pixels around the mark to identify isolated marks.
         ring = [colors[yy * width + xx]
                 for yy in range(max(0, y0 - 2), min(height, y1 + 2))
                 for xx in range(max(0, x0 - 2), min(width, x1 + 2))

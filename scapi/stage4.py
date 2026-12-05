@@ -37,8 +37,8 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
     panel={'type_token':knowledge.token('type',kind),'owner_token':knowledge.token('owner',owner),
            'owned':bool(s['panel_owned']),
            'armor_upgrade':s['panel_armor_level']}
-    # The native UI already resolved localization and precedence. Only the
-    # exact observed English label proves this static unit property.
+    # The native UI already resolved localization and precedence. Learn the detector property
+    # when the panel displays the exact English label.
     if status_text=='Detector':
         mark_detector=getattr(knowledge,'mark_detector',None)
         if callable(mark_detector):mark_detector(kind,commit=False)
@@ -150,7 +150,7 @@ class Stage4(Actions):
         return reply
 
     def control_state(self):
-        """Current control ownership; subtitles alone never imply a lock."""
+        """Read current control ownership from the active game state."""
         r=self._request('probe',0,0,self._epoch)
         if not r:return {'status':'outcome_unknown','automatic_retry':False}
         if r['result']!='ok':return action_result(r)

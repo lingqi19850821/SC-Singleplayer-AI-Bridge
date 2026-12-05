@@ -9,7 +9,7 @@ closes a process, changes pause state, clears faults or fabricates ACKs.
 
 The 73-span inventory / five ping ABI spans and zero fields are reused from
 evidence/minimap-ping-live-20261114/{prepare_runtime,verify_closeout}.py.
-Historical bytes, PID and flags are NOT defaults or current evidence.
+Read the original bytes, process identity and flags for each run.
 """
 from copy import deepcopy
 from pathlib import Path, PureWindowsPath
@@ -306,8 +306,7 @@ def verify_native_cleanup(client, *, binding, original, quiescence, drained,
     if iat!=original['IAT']:issues.append('iat_not_restored')
     residents=inventory_reader(client)
     issues.extend(_inventory_issues(residents,client,binding,original,all_inert=True))
-    # Re-read the stopped ring directly; a saved collector receipt is not proof
-    # that no event appeared between its last sample and capture-stop.
+    # Read the stopped ring again to include events that arrived after the collector's last sample.
     from tools.stage4_event_collector import StreamReader
     native=StreamReader(client,binding['capture_generation']).header()
     if (native['write_seq']!=native['ack_seq'] or
