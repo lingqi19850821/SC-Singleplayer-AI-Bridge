@@ -65,16 +65,31 @@ static int stage4_image_visible(BYTE *image) {
     return readable(image,0x2c) && !(*(WORD*)(image+0xc)&0x40u) &&
         *(short*)(image+0x28)>0 && *(short*)(image+0x2a)>0;
 }
+static int stage4_sprite_chain_image_ok(BYTE *image,BYTE *sp) {
+    /* 1.05 sprite image chains link main pool (408CC8: 5000 x 0x40 at 52EBA0)
+       plus selection/target circles (52C7F8 x 80), selected HP bars (52B0E8 x 12),
+       and order/tech overlay icons/frames (52B3F0 x 64, 525118 x 64). */
+    static const struct { DWORD va,count; } pools[5]={
+        {0x52eba0u,5000u},{0x52c7f8u,80u},{0x52b0e8u,12u},
+        {0x52b3f0u,64u},{0x525118u,64u}
+    };
+    uintptr_t addr=(uintptr_t)image,base,offset;
+    DWORD i;
+    for(i=0;i<5u;++i) {
+        base=(uintptr_t)AT(pools[i].va);
+        if(addr<base)continue;
+        offset=addr-base;
+        if(offset<pools[i].count*0x40u)
+            return !(offset&0x3fu) && readable(image,0x40) &&
+                *(BYTE**)(image+0x3c)==sp;
+    }
+    return 0;
+}
 static DWORD stage4_building_damage_effects(BYTE *sp) {
-    BYTE *image=*(BYTE**)(sp+0x1c),*base=AT(0x52eba0);
-    DWORD steps=0,count=0;uintptr_t offset;
-    /* 408CC8..408CF5 and 40C065..40C094 prove the native 5000 x 0x40
-       image pool. This is its actual capacity, not a display truncation. */
+    BYTE *image=*(BYTE**)(sp+0x1c);
+    DWORD steps=0,count=0;
     while(image) {
-        if((uintptr_t)image<(uintptr_t)base || ++steps>5000u)return 0;
-        offset=(uintptr_t)image-(uintptr_t)base;
-        if(offset>=5000u*0x40u || (offset&0x3fu) || !readable(image,0x40) ||
-           *(BYTE**)(image+0x3c)!=sp)return 0;
+        if(++steps>5220u || !stage4_sprite_chain_image_ok(image,sp))return 0;
         /* Native damage helpers 411B50/411C70 use precisely these two
            contiguous small/large fire-or-bleeding image families. */
         if(*(WORD*)(image+8)>=0x1c2u && *(WORD*)(image+8)<=0x1edu &&

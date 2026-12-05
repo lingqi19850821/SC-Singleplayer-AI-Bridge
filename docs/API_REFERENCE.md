@@ -241,13 +241,35 @@ full scan never emits the same event twice. View, terrain, selection,
 resources and every native action remain untouched.
 
 ```python
+is_attack_location_alert(event)
+```
+
+```python
+event_page(page)
+```
+
+Reproject previously decoded v59 packets while keeping original weapon feedback.
+
+```python
+publish_location_alert_page(self, page, *, drain_backlog=False)
+```
+
+Publish an alert-bearing journal page once, before slower world reads.
+
+```python
+poll_attack_locations(self, can_publish)
+```
+
+Check only the journal header unless its sequence changed.
+
+```python
 action_feedback(self, request, result, *, enrich_selection=False)
 ```
 
 Fresh next-action tickets, plus explicitly dated background state.
 
-No terrain or static unit properties are expanded. Each read has its
-own observation time: this is deliberately not an atomic world view.
+The placement cursor supplies one current viewport grid. Each read
+has its own observation time.
 
 ## scapi.automatic_panel
 
@@ -274,7 +296,7 @@ decode_sites(raw, *, encoding, text_budget_bytes, token)
 ```
 
 ```python
-build_sites(api, *, text_budget_bytes, encoding)
+build_sites(api, *, text_budget_bytes, encoding, notice_run_ref=None)
 ```
 
 ## scapi.building_memory
@@ -535,6 +557,40 @@ Authored notes remain player_authored_not_api_verified in the store. This
 boundary adds ergonomic defaults and run_ref handling only; rejection
 details are fixed strings so SQL, paths and tracebacks never escape.
 
+## scapi.fog_appearance
+
+[Source](../scapi/fog_appearance.py)
+
+### FogAppearanceStore
+
+```python
+__init__(self, path, scope='default')
+```
+
+```python
+samples(self)
+```
+
+```python
+remember(self, samples)
+```
+
+```python
+close(self)
+```
+
+```python
+learn_visible_buildings(rgb, frame_width, frame_height, viewport)
+```
+
+Learn new named sightings from one confirmed frame, with no image encoding or matching.
+
+```python
+inspect_viewport(rgb, frame_width, frame_height, minimap, viewport)
+```
+
+Build current display evidence. Optional names require a fresh camera confirmation.
+
 ## scapi.lifecycle
 
 [Source](../scapi/lifecycle.py)
@@ -596,6 +652,31 @@ operation_status(self, op_id, *, text_budget_bytes=None)
 ```python
 list_saves(self, *, limit, text_budget_bytes, cursor=0)
 ```
+
+## scapi.minimap_display
+
+[Source](../scapi/minimap_display.py)
+
+```python
+extract_minimap_display(rgb, width, height, geometry)
+```
+
+Decode only pixels inside this observation's logical minimap rectangle.
+
+Pixel coordinates are absolute logical screen pixels. Bounds include left/top
+and exclude right/bottom. Markers are candidate color regions, not entities.
+
+```python
+read_minimap_display(target, geometry, *, capture=None, viewport=None)
+```
+
+Sample the exact game through the host's synchronous capture callback.
+
+The host verifies authorization, process identity and the foreground game
+before and after copying fresh pixels. On success the callback returns a
+dictionary with status='captured', width=640, height=480 and packed RGB bytes.
+It can also return a failure dictionary with a reason. Saved frames are
+outside this contract.
 
 ## scapi.nuclear_observation
 
@@ -719,6 +800,16 @@ read_own_card(reader, state, text)
 
 [Source](../scapi/panel_knowledge.py)
 
+```python
+panel_token(salt, category, value)
+```
+
+```python
+normalize_building_footprint(width_px, height_px, *, addon=None)
+```
+
+Canonical public footprint from lawfully observed native geometry only.
+
 ### PanelKnowledge
 
 ```python
@@ -740,6 +831,16 @@ remember_public_reference(self, token, source, facts, *, name=None, owner_token=
 ```
 
 Project only already lawful public facts, never import old scopes.
+
+```python
+has_current_scope_building_footprint(self, kind)
+```
+
+```python
+remember_building_footprint(self, kind, name, footprint, *, observation=None, notice_run_ref=None)
+```
+
+Merge only lawfully observed geometry into durable building knowledge.
 
 ```python
 pending_reference_notices(self, *, scope=None, run_ref=None, limit=64)
@@ -806,6 +907,12 @@ detector(self, kind)
 ```
 
 True only when observed; unknown stays None, never false.
+
+```python
+detector_tokens(self)
+```
+
+Known positive types in the current scope's opaque token space.
 
 ```python
 is_stats_known(self, kind)
@@ -1043,6 +1150,14 @@ own_completed_grades(self)
 profiles(self, kind, ground_weapon, air_weapon, armor_extra)
 ```
 
+## scapi.placement_grid_image
+
+[Source](../scapi/placement_grid_image.py)
+
+```python
+placement_raster(grid)
+```
+
 ## scapi.player_context
 
 [Source](../scapi/player_context.py)
@@ -1146,6 +1261,16 @@ after_public_delivery(self, result, op)
 ```
 
 Host only AFTER emit+flush of this final projected public response.
+
+## scapi.png
+
+[Source](../scapi/png.py)
+
+```python
+encode_rgb_png(width: int, height: int, rgb: bytes)
+```
+
+Encode packed 24-bit RGB bytes into a standard lossless PNG using stdlib only.
 
 ## scapi.resource_sites
 
@@ -1367,6 +1492,12 @@ response supplies engine_click_point for the existing target_at call,
 including the native offset when an Addon is being placed.
 
 ```python
+placement_grid(self, ticket)
+```
+
+Observe all screen starts for the actual pending building.
+
+```python
 observe_view(self, *, unit_budget, terrain_tile_budget=None, text_budget_bytes=65536, encoding='cp1252')
 ```
 
@@ -1522,7 +1653,11 @@ cancel_all_production(self, production, *, confirmation_timeout=2.0)
 Request clearing this queue through individually charged actions.
 
 ```python
-target_at(self, target, x, y)
+select_at(self, x=None, y=None, *, add=False, entity_token=None)
+```
+
+```python
+target_at(self, target, x=None, y=None, *, entity_token=None)
 ```
 
 Click the current operable viewport for this exact pending operation.
@@ -1689,6 +1824,12 @@ top left; engine_anchor preserves target_at's existing click semantics.
 Submit a successful preview using its engine_click_point to target_at.
 That click may differ from the footprint's world origin when the camera
 is aligned to 8 pixels but not 32; it inverts the actual native snap.
+
+```python
+placement_grid(api, ticket)
+```
+
+Observe every top-left placement origin on the current screen for this pending ticket.
 
 ## scapi.terrain_reference
 
@@ -2363,6 +2504,8 @@ request(self, op, x=0, y=0, epoch=None, selection=None, timeout=5.0, *, x2=0, y2
 
 ### State
 
+### EventAcknowledgerActiveError
+
 ### Client
 
 ```python
@@ -2390,7 +2533,7 @@ decode_slot(raw, sequence, epoch)
 ### StreamReader
 
 ```python
-__init__(self, client, generation)
+__init__(self, client, generation, *, acknowledger=False)
 ```
 
 ```python
@@ -2403,6 +2546,10 @@ read_batch(self, limit)
 
 ```python
 acknowledge(self, next_sequence)
+```
+
+```python
+close(self)
 ```
 
 ```python

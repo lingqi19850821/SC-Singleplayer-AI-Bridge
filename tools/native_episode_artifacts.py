@@ -1,4 +1,4 @@
-"""Episode-specific immutable v55 identities; v54/v53/v52/v51/v49 episodes stay recognizable.
+"""Episode-specific immutable v61 identities; v60/v59/v58/v57/v56/v55/v54/v53/v52/v51/v49 episodes stay recognizable.
 
 Import performs no work. The bridge exports a per-image mailbox and uses
 per-image private buffers. It has no named shared mapping. The process/creation
@@ -14,8 +14,20 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 EPISODE_ROOT = ROOT / 'build/stage5/episodes'
-TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v55_stability.dll'
-NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v55_next_episode.dll'
+TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll'
+NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v61_next_episode.dll'
+LEGACY_V60_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v60_offscreen_alerts.dll'
+LEGACY_V60_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v60_next_episode.dll'
+LEGACY_V59_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v59_placement_alerts.dll'
+LEGACY_V59_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v59_next_episode.dll'
+LEGACY_V58_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v58_game_api.dll'
+LEGACY_V58_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v58_next_episode.dll'
+LEGACY_V57_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v57_damage_overlay.dll'
+LEGACY_V57_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v57_next_episode.dll'
+LEGACY_V56_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v56_ui_error.dll'
+LEGACY_V56_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v56_next_episode.dll'
+LEGACY_V55_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v55_stability.dll'
+LEGACY_V55_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v55_next_episode.dll'
 LEGACY_V54_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v54_stability.dll'
 LEGACY_V54_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v54_next_episode.dll'
 LEGACY_V53_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v53_stability.dll'
@@ -26,15 +38,37 @@ LEGACY_V51_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_perception_fixes.dll
 LEGACY_V51_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll'
 LEGACY_V49_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll'
 LEGACY_V49_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll'
-PRIOR_CANDIDATES = (LEGACY_V54_TEMPLATE, LEGACY_V54_NEXT_TEMPLATE,
+PRIOR_CANDIDATES = (LEGACY_V60_TEMPLATE, LEGACY_V60_NEXT_TEMPLATE,
+                    LEGACY_V59_TEMPLATE, LEGACY_V59_NEXT_TEMPLATE,
+                    LEGACY_V58_TEMPLATE, LEGACY_V58_NEXT_TEMPLATE,
+                    LEGACY_V57_TEMPLATE, LEGACY_V57_NEXT_TEMPLATE,
+                    LEGACY_V56_TEMPLATE, LEGACY_V56_NEXT_TEMPLATE,
+                    LEGACY_V55_TEMPLATE, LEGACY_V55_NEXT_TEMPLATE,
+                    LEGACY_V54_TEMPLATE, LEGACY_V54_NEXT_TEMPLATE,
                     LEGACY_V53_TEMPLATE, LEGACY_V53_NEXT_TEMPLATE,
                     LEGACY_V52_TEMPLATE, LEGACY_V52_NEXT_TEMPLATE,
                     LEGACY_V51_TEMPLATE, LEGACY_V51_NEXT_TEMPLATE,
                     LEGACY_V49_TEMPLATE, LEGACY_V49_NEXT_TEMPLATE)
+FIXED_V61_LOADERS = ((TEMPLATE, ROOT / 'build/stage5/stage5_loader_v61_gas_depletion.exe'),
+                     (NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v61_next_episode.exe'))
+FIXED_V60_LOADERS = ((LEGACY_V60_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v60_offscreen_alerts.exe'),
+                     (LEGACY_V60_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v60_next_episode.exe'))
+FIXED_V59_LOADERS = ((LEGACY_V59_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v59_placement_alerts.exe'),
+                     (LEGACY_V59_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v59_next_episode.exe'))
+FIXED_V58_LOADERS = ((LEGACY_V58_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v58_game_api.exe'),
+                     (LEGACY_V58_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v58_next_episode.exe'))
+FIXED_V57_DAMAGE_OVERLAY_LOADER = ROOT / 'build/stage5/stage5_loader_v57_damage_overlay.exe'
+FIXED_V57_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v57_next_episode.exe'
+FIXED_V57_LOADERS = ((LEGACY_V57_TEMPLATE, FIXED_V57_DAMAGE_OVERLAY_LOADER),
+                     (LEGACY_V57_NEXT_TEMPLATE, FIXED_V57_NEXT_LOADER))
+FIXED_V56_UI_ERROR_LOADER = ROOT / 'build/stage5/stage5_loader_v56_ui_error.exe'
+FIXED_V56_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v56_next_episode.exe'
+FIXED_V56_LOADERS = ((LEGACY_V56_TEMPLATE, FIXED_V56_UI_ERROR_LOADER),
+                     (LEGACY_V56_NEXT_TEMPLATE, FIXED_V56_NEXT_LOADER))
 FIXED_V55_STABILITY_LOADER = ROOT / 'build/stage5/stage5_loader_v55_stability.exe'
 FIXED_V55_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v55_next_episode.exe'
-FIXED_V55_LOADERS = ((TEMPLATE, FIXED_V55_STABILITY_LOADER),
-                     (NEXT_TEMPLATE, FIXED_V55_NEXT_LOADER))
+FIXED_V55_LOADERS = ((LEGACY_V55_TEMPLATE, FIXED_V55_STABILITY_LOADER),
+                     (LEGACY_V55_NEXT_TEMPLATE, FIXED_V55_NEXT_LOADER))
 FIXED_V54_STABILITY_LOADER = ROOT / 'build/stage5/stage5_loader_v54_stability.exe'
 FIXED_V54_NEXT_LOADER = ROOT / 'build/stage5/stage5_loader_v54_next_episode.exe'
 FIXED_V54_LOADERS = ((LEGACY_V54_TEMPLATE, FIXED_V54_STABILITY_LOADER),
@@ -72,6 +106,16 @@ def _version_paths(version, token):
 
 
 def _paths(token):
+    return _version_paths('v61', token)
+
+
+def _legacy_v56_paths(token):
+    """v56 episode names remain recognized for cleanup of prior attempts."""
+    return _version_paths('v56', token)
+
+
+def _legacy_v55_paths(token):
+    """v55 episode names remain recognized for cleanup of prior attempts."""
     return _version_paths('v55', token)
 
 
@@ -102,12 +146,24 @@ def _legacy_v49_paths(token):
 
 def _episode_paths(token):
     directory, dll, loader = _paths(token)
+    legacy60 = _version_paths('v60', token)
+    legacy59 = _version_paths('v59', token)
+    legacy58 = _version_paths('v58', token)
+    legacy57 = _version_paths('v57', token)
+    legacy56 = _legacy_v56_paths(token)
+    legacy55 = _legacy_v55_paths(token)
     legacy54 = _legacy_v54_paths(token)
     legacy53 = _legacy_v53_paths(token)
     legacy52 = _legacy_v52_paths(token)
     legacy51 = _legacy_v51_paths(token)
     legacy49 = _legacy_v49_paths(token)
     return ((directory, dll, loader, TEMPLATE),
+            (*legacy60, LEGACY_V60_TEMPLATE),
+            (*legacy59, LEGACY_V59_TEMPLATE),
+            (*legacy58, LEGACY_V58_TEMPLATE),
+            (*legacy57, LEGACY_V57_TEMPLATE),
+            (legacy56[0], legacy56[1], legacy56[2], LEGACY_V56_TEMPLATE),
+            (legacy55[0], legacy55[1], legacy55[2], LEGACY_V55_TEMPLATE),
             (legacy54[0], legacy54[1], legacy54[2], LEGACY_V54_TEMPLATE),
             (legacy53[0], legacy53[1], legacy53[2], LEGACY_V53_TEMPLATE),
             (legacy52[0], legacy52[1], legacy52[2], LEGACY_V52_TEMPLATE),
@@ -168,8 +224,32 @@ def _fixed_loader(loader, loaders, template, version):
     return None
 
 
+def _fixed_v61_loader(loader):
+    return _fixed_loader(loader, FIXED_V61_LOADERS, TEMPLATE, 'v61')
+
+
+def _fixed_v60_loader(loader):
+    return _fixed_loader(loader, FIXED_V60_LOADERS, LEGACY_V60_TEMPLATE, 'v60')
+
+
+def _fixed_v59_loader(loader):
+    return _fixed_loader(loader, FIXED_V59_LOADERS, LEGACY_V59_TEMPLATE, 'v59')
+
+
+def _fixed_v58_loader(loader):
+    return _fixed_loader(loader, FIXED_V58_LOADERS, LEGACY_V58_TEMPLATE, 'v58')
+
+
+def _fixed_v57_loader(loader):
+    return _fixed_loader(loader, FIXED_V57_LOADERS, LEGACY_V57_TEMPLATE, 'v57')
+
+
+def _fixed_v56_loader(loader):
+    return _fixed_loader(loader, FIXED_V56_LOADERS, LEGACY_V56_TEMPLATE, 'v56')
+
+
 def _fixed_v55_loader(loader):
-    return _fixed_loader(loader, FIXED_V55_LOADERS, TEMPLATE, 'v55')
+    return _fixed_loader(loader, FIXED_V55_LOADERS, LEGACY_V55_TEMPLATE, 'v55')
 
 
 def _fixed_v54_loader(loader):
@@ -191,7 +271,7 @@ def approved_episode_candidate(candidate):
 def approved_episode_loader(loader):
     try:
         path = Path(os.path.abspath(loader))
-        for recognize in (_fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
+        for recognize in (_fixed_v61_loader, _fixed_v60_loader, _fixed_v59_loader, _fixed_v58_loader, _fixed_v57_loader, _fixed_v56_loader, _fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
             fixed = recognize(path)
             if fixed is not None:
                 return fixed

@@ -1,6 +1,6 @@
-"""Owned-session v55 withdrawal, plus an independent read-only verifier.
+"""Owned-session v61 withdrawal, plus an independent read-only verifier.
 
-v54 remains an approved prior candidate for cleanup and verification.
+Prior fixed and per-episode candidates remain recognized for cleanup and verification.
 
 Import never connects, enumerates, loads a DLL, starts a process or sends an
 action. Call only from the authorized host worker with its already owned
@@ -18,8 +18,20 @@ from tools.native_episode_artifacts import approved_episode_candidate
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = 'D:/Starcraft/starcraft.exe'
-CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v55_stability.dll').resolve()).replace('\\', '/')
-NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v55_next_episode.dll').resolve()).replace('\\', '/')
+CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll').resolve()).replace('\\', '/')
+NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V60_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v60_offscreen_alerts.dll').resolve()).replace('\\', '/')
+PRIOR_V60_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v60_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V59_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v59_placement_alerts.dll').resolve()).replace('\\', '/')
+PRIOR_V59_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v59_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V58_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v58_game_api.dll').resolve()).replace('\\', '/')
+PRIOR_V58_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v58_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V57_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v57_damage_overlay.dll').resolve()).replace('\\', '/')
+PRIOR_V57_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v57_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V56_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v56_ui_error.dll').resolve()).replace('\\', '/')
+PRIOR_V56_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v56_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V55_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v55_stability.dll').resolve()).replace('\\', '/')
+PRIOR_V55_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v55_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V54_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v54_stability.dll').resolve()).replace('\\', '/')
 PRIOR_V54_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v54_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V53_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v53_stability.dll').resolve()).replace('\\', '/')
@@ -30,7 +42,13 @@ PRIOR_V51_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_perception_fixe
 PRIOR_V51_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V49_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll').resolve()).replace('\\', '/')
 PRIOR_V49_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll').resolve()).replace('\\', '/')
-PRIOR_CANDIDATES = (PRIOR_V54_CANDIDATE, PRIOR_V54_NEXT_CANDIDATE,
+PRIOR_CANDIDATES = (PRIOR_V60_CANDIDATE, PRIOR_V60_NEXT_CANDIDATE,
+                    PRIOR_V59_CANDIDATE, PRIOR_V59_NEXT_CANDIDATE,
+                    PRIOR_V58_CANDIDATE, PRIOR_V58_NEXT_CANDIDATE,
+                    PRIOR_V57_CANDIDATE, PRIOR_V57_NEXT_CANDIDATE,
+                    PRIOR_V56_CANDIDATE, PRIOR_V56_NEXT_CANDIDATE,
+                    PRIOR_V55_CANDIDATE, PRIOR_V55_NEXT_CANDIDATE,
+                    PRIOR_V54_CANDIDATE, PRIOR_V54_NEXT_CANDIDATE,
                     PRIOR_V53_CANDIDATE, PRIOR_V53_NEXT_CANDIDATE,
                     PRIOR_V52_CANDIDATE, PRIOR_V52_NEXT_CANDIDATE,
                     PRIOR_V51_CANDIDATE, PRIOR_V51_NEXT_CANDIDATE,

@@ -77,6 +77,9 @@ S5_OWN_CARRIER_POSITION=4
 S5_OWN_INCOMPLETE=8
 S5_OWN_HIDDEN_HEALTH=16
 S5_OWN_LOADED=32
+S5_OWN_CARRYING_FOREIGN_ITEM=0x80000000
+S5_WORKER_TYPES=frozenset((7,41,64))
+S5_MISSION_ITEM_TYPES=frozenset((128,129,215,216,217,218,219))
 
 def _selection(ticket):
     return SelectionTicket(**{key:getattr(ticket,key) for key in SelectionTicket.__dataclass_fields__})
@@ -197,6 +200,11 @@ class Stage5(Stage4):
         from .terrain import placement_preview
         return placement_preview(self,ticket,x,y,anchor=anchor)
 
+    def placement_grid(self, ticket):
+        """Observe all screen starts for the actual pending building."""
+        from .terrain import placement_grid
+        return placement_grid(self, ticket)
+
     def observe_view(self,*,unit_budget,terrain_tile_budget=None,text_budget_bytes=65536,encoding='cp1252'):
         """Return current unit observations together with the viewport grid.
 
@@ -299,6 +307,8 @@ class Stage5(Stage4):
         supply=getattr(self,'_supply',None)
         supply_snapshot=supply.snapshot() if supply is not None else None
         names={};labels={};rows=[];by_identity={};by_command_identity={};types_by_command_identity={};seen=set();required=0
+        mission_item_carriers=[]
+        foreign_item_workers=[]
         eligibility={}
         learning_needed={}
         def label(address):
@@ -322,6 +332,12 @@ class Stage5(Stage4):
                 row={'entity_token':self._knowledge.token('entity',f'lifetime:{identity}' if lifetime_schema else identity),
                      'type_token':self._knowledge.token('type',kind),
                      'name':name}
+                # The native row names the immediate worker even if a transport
+                # supplies its position. Resolve only within this same snapshot.
+                if lifetime_schema and carrier and flags&S5_OWN_LOADED and kind in S5_MISSION_ITEM_TYPES:
+                    mission_item_carriers.append((row,carrier))
+                elif lifetime_schema and kind in S5_WORKER_TYPES and carrier&S5_OWN_CARRYING_FOREIGN_ITEM:
+                    foreign_item_workers.append((len(rows),row))
                 # Private eligibility is derived only from this lawful row: a
                 # mobile, positioned unit outside a building/carrier/hangar.
                 eligibility[row['entity_token']]=(
@@ -356,6 +372,19 @@ class Stage5(Stage4):
                     raise RuntimeError('invalid private own command identity')
                 rows.append(row);by_identity[identity]=row;by_command_identity[command_identity]=row
                 types_by_command_identity[command_identity]=kind
+            if foreign_item_workers:
+                # Fixed-capacity trailer follows all 1700 legacy rows. Only a
+                # marker on an owned worker enables a read; old DLLs emit none.
+                first,last=foreign_item_workers[0][0],foreign_item_workers[-1][0]
+                held=self._client.reader.read(s['own_address']+1700*stride+first*8,(last-first+1)*8)
+                for index,worker in foreign_item_workers:
+                    held_kind,address=struct.unpack_from('<II',held,(index-first)*8)
+                    if held_kind not in S5_MISSION_ITEM_TYPES or not address:
+                        continue
+                    name=label(address)
+                    required+=len(name.encode('utf8'))
+                    worker['carrying_mission_item']={'name':name,
+                        'knowledge_token':self._knowledge.token('type',held_kind)}
         except TextBudgetRequired:
             return {'status':'larger_text_budget_required','required_bytes_at_least':text_budget_bytes+1}
         after=self._client.peek()
@@ -363,6 +392,9 @@ class Stage5(Stage4):
             after['state']!=3 or after['own_serial']&1):return changed
         if required>text_budget_bytes:
             return {'status':'larger_text_budget_required','required_bytes':required}
+        for item,carrier in mission_item_carriers:
+            if types_by_command_identity.get(carrier) in S5_WORKER_TYPES:
+                item['carried_by']=by_command_identity[carrier]['entity_token']
         for kind,name in names.items():self._knowledge.remember_name(kind,name)
         self._knowledge.commit()
         self._last_own_by_identity=by_identity
@@ -1068,10 +1100,64 @@ class Stage5(Stage4):
         return self.cancel_production_slots(production,list(range(len(state[1]))),
                                             confirmation_timeout=confirmation_timeout)
 
-    def target_at(self,target,x,y):
+    def _visible_own_click_point(self, entity_token):
+        """Resolve a witnessed point through the normal, current viewport observation."""
+        if not isinstance(entity_token, str) or not entity_token.startswith('entity:'):
+            raise ValueError('current own entity_token required')
+        view = self.observe_view(unit_budget=1700)
+        if view.get('status') != 'observed':
+            # Only the read was attempted. A lost observation cannot make
+            # the unissued unit action an unknown game outcome.
+            return None, {'status': 'rejected', 'reason': view.get('reason') or 'own_unit_view_unconfirmed',
+                          'command_sent': False, 'automatic_retry': False}
+        for unit in view['units']:
+            if unit.get('entity_token') == entity_token and unit.get('relation') == 'own':
+                # For partially occluded units the engine-tested pixel differs
+                # from the centre published for terrain and movement planning.
+                point = unit.get('observed_point') or unit.get('position')
+                if point is not None:
+                    return point, None
+        return None, {'status': 'rejected', 'reason': 'own_unit_not_clickable_in_view',
+                      'command_sent': False, 'automatic_retry': False}
+
+    def select_at(self, x=None, y=None, *, add=False, entity_token=None):
+        if entity_token is None:
+            if x is None or y is None:
+                raise ValueError('select_at requires x and y or an entity_token')
+            return super().select_at(x, y, add=add)
+        if x is not None or y is not None or add is not False:
+            raise ValueError('use the entity_token on its own for single selection')
+        point, error = self._visible_own_click_point(entity_token)
+        if error is not None:
+            return error
+        result = super().select_at(point['x'], point['y'])
+        if result.get('status') != 'selected':
+            return result
+        actual = self.selected_members_for_ticket(result['selection'], reuse_own_snapshot=True)
+        if actual.get('owned') is True and [m.get('entity_token') for m in actual['members']] == [entity_token]:
+            return result
+        # The coordinate click happened. Do not give the following chain step
+        # a ticket for a different unit or silently attempt a second selection.
+        return {'status': 'rejected', 'reason': 'expected_selection_unconfirmed',
+                'command_sent': True, 'automatic_retry': False}
+
+    def target_at(self,target,x=None,y=None,*,entity_token=None):
         """Click the current operable viewport for this exact pending operation."""
         if not self._typed_ticket(target,TargetTicket):return {'status':'rejected','reason':'different_process'}
         if target.queued_order not in (0,1):raise ValueError('invalid target queued order')
+        if entity_token is not None:
+            if x is not None or y is not None:
+                raise ValueError('supply either coordinates or entity_token')
+            state = self._client.peek()
+            if state['command_phase'] != 2 or state['target_serial'] != target.target_generation:
+                return {'status': 'rejected', 'reason': 'current_unit_target_mode_required',
+                        'command_sent': False, 'automatic_retry': False}
+            point, error = self._visible_own_click_point(entity_token)
+            if error is not None:
+                return error
+            x, y = point['x'], point['y']
+        elif x is None or y is None:
+            raise ValueError('target_at requires x and y or an entity_token')
         ticket=_selection(target)
         before_error=self._error_line_snapshot()
         reply=self._request('command-target',x,y,ticket.epoch,ticket.generation,

@@ -19,7 +19,7 @@ def aligned(value):
 
 
 GRID_CELL_SIZE=16
-GRID_LEGEND='?=unexplored 0/1/2=ground_height R=ramp /=partial_edge #=solid_block ~=water_or_void; 1char=16px(4chars=64px); air crosses #/~'
+GRID_LEGEND='?=no_record 0/1/2=ground_height R=ramp /=partial_edge #=solid_block ~=water_or_void; 1char=16px(4chars=64px); air crosses #/~'
 VOID_CATEGORIES=frozenset(('water','water_boundary','space','space_boundary',
     'pit','pit_boundary','lava_or_magma','lava_or_magma_boundary','tar','tar_boundary'))
 

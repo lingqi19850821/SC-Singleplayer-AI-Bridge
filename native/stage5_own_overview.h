@@ -18,7 +18,16 @@ typedef struct ScapiOwnOverviewItem {
 typedef ScapiOwnOverviewItem ScapiOwnUnit;
 enum { S5_OWN_BUILDING=1,S5_OWN_POSITION=2,S5_OWN_CARRIER_POSITION=4,
        S5_OWN_INCOMPLETE=8,S5_OWN_HIDDEN_HEALTH=16,S5_OWN_LOADED=32 };
-static ScapiOwnUnit stage5_own_items[1700];
+/* The high bit is outside the finite native carrier identity. A marked worker
+   has an optional name in the trailer at the same row index; the low bits
+   retain its transport identity. Unmarked rows need no trailer read. */
+#define S5_OWN_CARRYING_FOREIGN_ITEM 0x80000000u
+typedef struct { DWORD type,name_address; } ScapiHeldItem;
+static struct {
+    ScapiOwnUnit rows[1700];
+    ScapiHeldItem held[1700];
+} stage5_own_buffer;
+#define stage5_own_items (stage5_own_buffer.rows)
 
 /* The active-work icon tooltip at 4A3D0E..4A3D76 reads exactly the active
    tech/upgrade's loaded name: tech label 69F658, upgrade label 6B0B28.
@@ -87,6 +96,65 @@ static BYTE *stage5_own_carrier(BYTE *u,DWORD local) {
     for(i=0;i<cap;++i)if(*(WORD*)(carrier+0xb0+2*i)==encoded)return carrier;
     return NULL;
 }
+static int stage5_mission_item(DWORD type) {
+    /* Target name table: Uraj/Khalis crystals, Flag through Khaydarin Crystal.
+       The mineral chunks and the six gas pickups begin at 220. */
+    return type==128 || type==129 || (type>=215 && type<=219);
+}
+static int stage5_item_worker_type(DWORD type) {
+    return type==7 || type==41 || type==64;
+}
+static void stage5_own_worker_accessory(BYTE *worker,DWORD local,DWORD index) {
+    BYTE *held,*sprite,*image;
+    DWORD type,overlay,steps=0;
+    if((worker[0xe0]&7u)!=4u)return;
+    held=*(BYTE**)(worker+0xc0);
+    if(!valid_unit(held) || held[0x4c]==local || held[0x4c]>=12)return;
+    type=*(WORD*)(held+0x64);
+    if(!stage5_mission_item(type) || *(BYTE**)(held+0xd4)!=worker)return;
+    /* The target rejects same-owner flags at 43215F..432177. Pickup attaches
+       this specific image to the worker at 42385C..42389B and retains the
+       item's owner's color. A bare foreign entity never becomes a roster row. */
+    overlay=type==128?0x3beu:type==129?0x3bfu:type+0xb1u;
+    sprite=*(BYTE**)(worker+12);
+    for(image=*(BYTE**)(sprite+0x1c);image;image=*(BYTE**)(image+4)) {
+        if(++steps>5220u || !stage4_sprite_chain_image_ok(image,sprite))return;
+        if(*(WORD*)(image+8)==overlay && !(*(WORD*)(image+0xc)&0x40u)) {
+            DWORD name=(DWORD)(uintptr_t)((UnitNameFn)AT(0x425390))(type);
+            if(!name)return;
+            stage5_own_buffer.held[index].type=type;
+            stage5_own_buffer.held[index].name_address=name;
+            stage5_own_items[index].carrier_identity|=S5_OWN_CARRYING_FOREIGN_ITEM;
+            return;
+        }
+    }
+}
+static void stage5_own_mission_item_position(BYTE *u,DWORD local,ScapiOwnUnit *item) {
+    BYTE *worker=*(BYTE**)(u+0xd4),*source;
+    DWORD type,status;
+    if(!worker) {
+        /* On drop the game places the item before clearing both links. A
+           hidden sprite by itself cannot establish a current ground position. */
+        if(!(item->flags&S5_OWN_LOADED) && !((*(BYTE**)(u+12))[14]&0x20u) &&
+           stage5_own_position(u,&item->x,&item->y))item->flags|=S5_OWN_POSITION;
+        return;
+    }
+    if(!stage5_own_entity(worker,local))return;
+    type=*(WORD*)(worker+0x64);
+    /* Target 1.05 pickup 42388F/4238D8 sets reciprocal links; 4238DE sets
+       item carry bit 4. Drop 423A64 excludes mineral/gas bits and 423B5A..
+       423B6D clears both links. Coordinates alone never identify a worker. */
+    if(!stage5_item_worker_type(type) || *(BYTE**)(worker+0xc0)!=u ||
+       (worker[0xe0]&7u)!=4u)return;
+    item->carrier_identity=stage5_own_identity(worker);
+    item->flags|=S5_OWN_LOADED;
+    status=*(DWORD*)(worker+0xdc);
+    source=worker;
+    if(status&0x40u)source=stage5_own_carrier(worker,local);
+    else if(status&0x20u)return;
+    if(source && stage5_own_position(source,&item->x,&item->y))
+        item->flags|=S5_OWN_POSITION|S5_OWN_CARRIER_POSITION;
+}
 static DWORD stage5_own_overview(void) {
     DWORD i,count=0,local=U32(0x4f30c0);
     if(SCAPI_State.expected_epoch!=SCAPI_State.epoch)return SC_STALE_EPOCH;
@@ -117,7 +185,9 @@ static DWORD stage5_own_overview(void) {
         if(!panel_health_visible(u))item->flags|=S5_OWN_HIDDEN_HEALTH;
         item->name_address=(DWORD)(uintptr_t)((UnitNameFn)AT(0x425390))(type);
         if(item->flags&S5_OWN_BUILDING)stage5_own_work(u,item);
-        if(status&0x40u) {
+        if(stage5_mission_item(type)) {
+            stage5_own_mission_item_position(u,local,item);
+        } else if(status&0x40u) {
             source=stage5_own_carrier(u,local);
             if(source) {
                 item->carrier_identity=stage5_own_identity(source);
@@ -131,6 +201,7 @@ static DWORD stage5_own_overview(void) {
             if(!((type==73 || type==85) && ((*(BYTE**)(u+12))[14]&0x20u)) &&
                stage5_own_position(u,&item->x,&item->y))item->flags|=S5_OWN_POSITION;
         }
+        if(stage5_item_worker_type(type))stage5_own_worker_accessory(u,local,count-1);
     }
     stage5_entity_own_end();
     SCAPI_State.own_count=stage5_entity_fault?0:count;

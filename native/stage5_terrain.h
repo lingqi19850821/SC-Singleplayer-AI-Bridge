@@ -464,11 +464,13 @@ static DWORD s5_placement_target_gate(int click_x,int click_y) {
     if(U32(0x653a28))return s5_footprint_gate(tx-dx/32,ty-dy/32,mw,mh);
     return SC_OK;
 }
+#include "stage5_placement_grid.h"
 static DWORD stage5_placement_request(void) {
     DWORD r=s5_terrain_ready(),serial=SCAPI_State.placement_serial;
     int type,mt,dx,dy,w,h,mw,mh,x,y,mx,my,click_x,click_y;BYTE *actor,backup[96];
     DWORD a,b=0,owner,q;int fog;
     if(r)return r;
+    if(SCAPI_State.x2==2)return stage5_placement_grid_request();
     r=stage5_owned_selection(1,&actor);if(r)return r;
     if(SCAPI_State.expected_target_serial!=SCAPI_State.target_serial)return SC_STALE_COMMAND;
     if(SCAPI_State.queued_order!=stage5_pending_queued_order)return SC_STALE_COMMAND;

@@ -15,6 +15,18 @@ from tools.native_episode_artifacts import approved_episode_loader
 
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED_LOADERS = (
+    ROOT / 'build/stage5/stage5_loader_v61_gas_depletion.exe',
+    ROOT / 'build/stage5/stage5_loader_v60_offscreen_alerts.exe',
+    ROOT / 'build/stage5/stage5_loader_v61_next_episode.exe',
+    ROOT / 'build/stage5/stage5_loader_v60_next_episode.exe',
+    ROOT / 'build/stage5/stage5_loader_v59_placement_alerts.exe',
+    ROOT / 'build/stage5/stage5_loader_v59_next_episode.exe',
+    ROOT / 'build/stage5/stage5_loader_v58_game_api.exe',
+    ROOT / 'build/stage5/stage5_loader_v58_next_episode.exe',
+    ROOT / 'build/stage5/stage5_loader_v57_damage_overlay.exe',
+    ROOT / 'build/stage5/stage5_loader_v57_next_episode.exe',
+    ROOT / 'build/stage5/stage5_loader_v56_ui_error.exe',
+    ROOT / 'build/stage5/stage5_loader_v56_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v55_stability.exe',
     ROOT / 'build/stage5/stage5_loader_v55_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v54_stability.exe',

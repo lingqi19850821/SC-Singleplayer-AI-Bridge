@@ -2,6 +2,10 @@
 from tools.stage4_event_journal import Journal
 from .nuclear_observation import nuclear_event
 
+ATTACK_LOCATION = 20
+LOCATED_WEAPON = 21
+VESPENE_GEYSER_DEPLETED = 22
+
 class EventLog:
     def __init__(self,path,run_id,*,encoding,weapon_knowledge=None):
         if not isinstance(encoding,str) or not encoding:raise ValueError('explicit text encoding required')
@@ -18,6 +22,43 @@ class EventLog:
         s=self._journal.status(self._run)
         return {'last_sequence':s.last_sequence,'event_count':s.event_count,
                 'incomplete':s.overflow or s.gap_events!=0,'lost_events':s.lost_max}
+    def _visible_impact(self,weapon_id,text,x,y):
+        if not 0<=weapon_id<130 or not text or b'\0' in text:
+            raise ValueError('invalid captured weapon feedback')
+        weapon={'name':text.decode(self._encoding,errors='strict')}
+        if self._weapon_knowledge is not None:
+            weapon['weapon_token']=self._weapon_knowledge.token('weapon',weapon_id)
+        return {'kind':'own_under_attack','feedback':'visible_weapon_impact',
+                'minimap_pixel':{'x':x,'y':y},'weapon':weapon}
+
+    def _attack_location(self,e):
+        # Both camera axes come from the reported minimap cell. The clock's
+        # private slot/incarnation, raw world position and attacker never cross.
+        weapon_id=e.x>>20
+        camera_x=e.y&0xffff
+        camera_y=e.y>>16
+        offscreen=bool(e.color&0x80000000)
+        if (e.x<0 or e.y<0 or e.color&0x78000000 or
+                camera_x>=8192 or camera_y>=8192 or camera_x%8 or camera_y%8 or
+                (e.type==ATTACK_LOCATION and (weapon_id or e.text)) or
+                (e.type==LOCATED_WEAPON and offscreen)):
+            raise ValueError('invalid captured attack location')
+        pixel_x=e.x&1023
+        pixel_y=(e.x>>10)&1023
+        if e.type==LOCATED_WEAPON:
+            # v59 combined this old visible observation with a new location
+            # alert. Restore exactly the ordinary type 9 observation.
+            return self._visible_impact(weapon_id,e.text,pixel_x,pixel_y)
+        if not offscreen:
+            # v59 could write this for an occluded or unclassified victim.
+            return None
+        row={'kind':'own_under_attack','location_alert':True,'offscreen':True,
+             'minimap_pixel':{'x':pixel_x,'y':pixel_y},'camera_target':{'x':camera_x,'y':camera_y}}
+        identity=e.color&0x07ffffff
+        if identity and self._weapon_knowledge is not None:
+            row['victim_entity_token']=self._weapon_knowledge.token('entity',f'lifetime:{identity}')
+        return row
+
     def read(self,*,limit,cursor=None):
         page=self._journal.read_events(self._run,limit=limit,cursor=cursor)
         events=[]
@@ -35,15 +76,12 @@ class EventLog:
                 # Only the native onscreen-own-victim gate may produce this
                 # kind. Never interpret a legacy generic alert's payload as
                 # weapon data, and never expose a raw weapon or attacker id.
-                row.update(kind='own_under_attack',feedback='visible_weapon_impact',
-                           minimap_pixel={'x':e.x,'y':e.y})
-                if not 0<=e.color<130 or not e.text or b'\0' in e.text:
-                    raise ValueError('invalid captured weapon feedback')
-                name=e.text.decode(self._encoding,errors='strict')
-                weapon={'name':name}
-                if self._weapon_knowledge is not None:
-                    weapon['weapon_token']=self._weapon_knowledge.token('weapon',e.color)
-                row['weapon']=weapon
+                row.update(self._visible_impact(e.color,e.text,e.x,e.y))
+            elif e.type in (ATTACK_LOCATION,LOCATED_WEAPON):
+                observation=self._attack_location(e)
+                if observation is None:
+                    continue  # the journal's cursor still advances past this record
+                row.update(observation)
             elif e.type==3:
                 row.update(kind='offscreen_enemy_contact',contact=e.color)
                 if e.x>=0 and e.y>=0:row['minimap_pixel']={'x':e.x,'y':e.y}
@@ -76,6 +114,14 @@ class EventLog:
                 if e.color!=0 or e.text or e.x<0 or e.y<0 or e.x%8 or e.y%8:
                     raise ValueError('invalid captured minimap ping')
                 row.update(kind='minimap_ping',camera_target={'x':e.x,'y':e.y})
+            elif e.type in (17,VESPENE_GEYSER_DEPLETED):
+                kind='ui_error' if e.type==17 else 'vespene_geyser_depleted'
+                # Both kinds reflect only the displayed HUD text.
+                if e.color!=0 or e.x!=0 or e.y!=0 or not e.text or b'\0' in e.text:
+                    if e.type==17:
+                        raise ValueError('invalid captured ui error')
+                    raise ValueError('invalid captured vespene depletion notice')
+                row.update(kind=kind,text=e.text.decode(self._encoding,errors='replace'))
             else:
                 # New raw native record types require a separate permission
                 # mapping. Unknown fields are never forwarded by default.

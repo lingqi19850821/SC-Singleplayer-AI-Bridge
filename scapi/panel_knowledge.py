@@ -14,6 +14,81 @@ import sqlite3
 KNOWLEDGE_MODES = frozenset(('official_standard', 'isolated_scope'))
 RESOURCE_KINDS = frozenset((176, 177, 178, 188))
 CRITTER_KINDS = frozenset((89, 90, 93, 94, 95, 96))
+_TILE_PX = 32
+_GRID_PX = 16
+
+
+def panel_token(salt, category, value):
+    digest=hashlib.sha256(f'{salt}:{category}:{value}'.encode()).hexdigest()[:16]
+    return f'{category}:{digest}'
+
+
+def _detector_reference_name(entry):
+    sources=entry.get('sources')
+    source=sources.get('detector_knowledge:') if isinstance(sources,dict) else None
+    facts=source.get('facts') if isinstance(source,dict) else None
+    return facts.get('name') if isinstance(facts,dict) else None
+
+
+def _normalize_addon_footprint(addon):
+    """Only observed addon geometry; an offset is optional and never guessed."""
+    if not isinstance(addon, dict):
+        raise ValueError('observed addon footprint required')
+    width_px = addon.get('width_px', addon.get('width'))
+    height_px = addon.get('height_px', addon.get('height'))
+    if (type(width_px) is not int or type(height_px) is not int
+            or width_px <= 0 or height_px <= 0
+            or width_px % _TILE_PX or height_px % _TILE_PX):
+        raise ValueError('tile-aligned positive addon footprint required')
+    result = {
+        'width_px': width_px,
+        'height_px': height_px,
+        'width_tiles': width_px // _TILE_PX,
+        'height_tiles': height_px // _TILE_PX,
+        'terrain_grid_16px': {'cols': width_px // _GRID_PX,
+                              'rows': height_px // _GRID_PX},
+    }
+    dx = addon.get('dx_px', addon.get('dx'))
+    dy = addon.get('dy_px', addon.get('dy'))
+    offset = addon.get('offset_px')
+    if isinstance(offset, dict):
+        dx = offset.get('dx', dx)
+        dy = offset.get('dy', dy)
+    if dx is None and dy is None:
+        offset_tiles = addon.get('offset_tiles')
+        if (isinstance(offset_tiles, dict)
+                and type(offset_tiles.get('dx')) is int
+                and type(offset_tiles.get('dy')) is int):
+            dx, dy = offset_tiles['dx'] * _TILE_PX, offset_tiles['dy'] * _TILE_PX
+    if dx is not None or dy is not None:
+        if type(dx) is not int or type(dy) is not int:
+            raise ValueError('integer observed addon offset required')
+        result['offset_px'] = {'dx': dx, 'dy': dy}
+        if dx % _TILE_PX == 0 and dy % _TILE_PX == 0:
+            result['offset_tiles'] = {'dx': dx // _TILE_PX,
+                                      'dy': dy // _TILE_PX}
+    return result
+
+
+def normalize_building_footprint(width_px, height_px, *, addon=None):
+    """Canonical public footprint from lawfully observed native geometry only."""
+    if (type(width_px) is not int or type(height_px) is not int
+            or width_px <= 0 or height_px <= 0
+            or width_px % _TILE_PX or height_px % _TILE_PX):
+        raise ValueError('tile-aligned positive building footprint required')
+    result = {
+        'width_px': width_px,
+        'height_px': height_px,
+        'width_tiles': width_px // _TILE_PX,
+        'height_tiles': height_px // _TILE_PX,
+        'terrain_grid_16px': {'cols': width_px // _GRID_PX,
+                              'rows': height_px // _GRID_PX},
+        'anchor': 'building_top_left',
+        'placement_authority': 'operator_build_sites_and_preview',
+    }
+    if addon is not None:
+        result['addon'] = _normalize_addon_footprint(addon)
+    return result
 
 
 class PanelKnowledge:
@@ -22,6 +97,9 @@ class PanelKnowledge:
             raise ValueError('knowledge_mode must be official_standard or isolated_scope')
         self.scope = str(scope)
         self.knowledge_mode = knowledge_mode
+        # Automatic observation may bind its durable run so observed geometry
+        # can emit deduplicated public-reference notices without a second read.
+        self.notice_run_ref = None
         self.shared_path = None
         self._shared_attached = False
         self.db = sqlite3.connect(path)
@@ -87,6 +165,14 @@ class PanelKnowledge:
             ON observed_unit_capabilities_v1(kind);
           CREATE TABLE IF NOT EXISTS learned_unit_capabilities_v1(
             kind INTEGER PRIMARY KEY,name TEXT,payload TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS observed_building_footprints_v1(
+            scope TEXT NOT NULL,kind INTEGER NOT NULL,name TEXT,payload TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL,PRIMARY KEY(scope,kind));
+          CREATE INDEX IF NOT EXISTS observed_building_footprints_kind_v1
+            ON observed_building_footprints_v1(kind);
+          CREATE TABLE IF NOT EXISTS learned_building_footprints_v1(
+            kind INTEGER PRIMARY KEY,name TEXT,payload TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS pending_panel_observation_v1(
             receipt INTEGER PRIMARY KEY AUTOINCREMENT,scope TEXT,sequence INTEGER,payload TEXT,
             UNIQUE(scope,sequence));
@@ -153,6 +239,9 @@ class PanelKnowledge:
                 learned_at_utc TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS shared.learned_unit_capabilities_v1(
                 kind INTEGER PRIMARY KEY,name TEXT,payload TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS shared.learned_building_footprints_v1(
+                kind INTEGER PRIMARY KEY,name TEXT,payload TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS shared.learned_supply_v1(
                 kind INTEGER NOT NULL CHECK(kind >= 0 AND kind < 228),
                 raw INTEGER NOT NULL CHECK(raw >= 0 AND raw <= 255),
@@ -282,6 +371,8 @@ class PanelKnowledge:
         payload['sources'][source]=material
         payload['revision']=hashlib.sha256(self.canonical(payload['sources']).encode()).hexdigest()[:16]
         notice={'token':token,'revision':payload['revision']}
+        if source=='detector_knowledge:' and effective_facts.get('detector') is True:
+            notice.update(name=effective_facts['name'],detector=True)
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO public_reference_v1 VALUES(?,?,?)',
                             (self.scope,token,self.canonical(payload)))
@@ -291,6 +382,115 @@ class PanelKnowledge:
                     (secrets.token_hex(24),self.scope,notice_run_ref,source,self.canonical(notice)))
         self._public_reference_cache[cache_key]=signature
         return notice
+
+    @classmethod
+    def _coerce_building_footprint(cls, footprint):
+        """Accept only native width/height geometry or an addon-only update."""
+        if not isinstance(footprint, dict) or not footprint:
+            raise ValueError('building footprint required')
+        addon = footprint.get('addon')
+        if 'width_px' in footprint or 'height_px' in footprint:
+            return normalize_building_footprint(
+                footprint.get('width_px'), footprint.get('height_px'), addon=addon)
+        if 'width' in footprint or 'height' in footprint:
+            return normalize_building_footprint(
+                footprint.get('width'), footprint.get('height'), addon=addon)
+        if addon is not None:
+            return {'addon': _normalize_addon_footprint(addon)}
+        raise ValueError('building footprint dimensions required')
+
+    @classmethod
+    def _merge_building_footprints(cls, old, new):
+        """Preserve a previously learned addon/offset unless lawfully replaced."""
+        merged = dict(old) if isinstance(old, dict) else {}
+        for key, value in new.items():
+            if key != 'addon' or not isinstance(value, dict):
+                merged[key] = value
+                continue
+            addon = dict(merged['addon']) if isinstance(merged.get('addon'), dict) else {}
+            addon.update(value)
+            if 'offset_px' in value and 'offset_tiles' not in value:
+                addon.pop('offset_tiles', None)
+            merged['addon'] = addon
+        return merged
+
+    def _building_footprint_material(self, kind):
+        """Union current-observation, durable, and shared building geometry."""
+        name = None
+        merged = {}
+
+        def absorb(row):
+            nonlocal name, merged
+            row_name, payload = row
+            if isinstance(row_name, str) and row_name:
+                name = row_name
+            try:
+                value = json.loads(payload) if isinstance(payload, str) else payload
+            except (TypeError, ValueError):
+                return
+            if isinstance(value, dict):
+                merged = self._merge_building_footprints(merged, value)
+
+        for row in self.db.execute(
+                'SELECT name,payload FROM main.observed_building_footprints_v1 '
+                'WHERE kind=? AND scope<>? ORDER BY rowid', (kind, self.scope)):
+            absorb(row)
+        for schema in self._learning_schemas():
+            if not self._learning_table_exists(schema, 'learned_building_footprints_v1'):
+                continue
+            for row in self.db.execute(
+                    f'SELECT name,payload FROM {schema}.learned_building_footprints_v1 '
+                    'WHERE kind=?', (kind,)):
+                absorb(row)
+        row = self.db.execute(
+            'SELECT name,payload FROM main.observed_building_footprints_v1 '
+            'WHERE scope=? AND kind=?', (self.scope, kind)).fetchone()
+        if row is not None:
+            absorb(row)
+        return name, (merged or None)
+
+    def has_current_scope_building_footprint(self, kind):
+        return self.db.execute(
+            'SELECT 1 FROM main.observed_building_footprints_v1 '
+            'WHERE scope=? AND kind=? LIMIT 1', (self.scope, kind)).fetchone() is not None
+
+    def remember_building_footprint(self, kind, name, footprint, *, observation=None,
+                                    notice_run_ref=None):
+        """Merge only lawfully observed geometry into durable building knowledge."""
+        if type(kind) is not int or not 0 <= kind < 228:
+            raise ValueError('building kind required')
+        if name is not None and (not isinstance(name, str) or not name):
+            raise ValueError('building name must be nonempty text')
+        clean = self._coerce_building_footprint(footprint)
+        existing_name, existing = self._building_footprint_material(kind)
+        merged = self._merge_building_footprints(existing or {}, clean)
+        resolved_name = name or existing_name or self._catalog_name(kind)
+        payload = self.canonical(merged)
+        from datetime import datetime, timezone
+        updated_at = datetime.now(timezone.utc).isoformat()
+        with self.db:
+            self.db.execute(
+                'INSERT OR REPLACE INTO main.observed_building_footprints_v1 '
+                '(scope,kind,name,payload,updated_at_utc) VALUES(?,?,?,?,?)',
+                (self.scope, kind, resolved_name, payload, updated_at))
+            self.db.execute(
+                'INSERT OR REPLACE INTO main.learned_building_footprints_v1 '
+                '(kind,name,payload,updated_at_utc) VALUES(?,?,?,?)',
+                (kind, resolved_name, payload, updated_at))
+            if self._shared_attached:
+                self.db.execute(
+                    'INSERT OR REPLACE INTO shared.learned_building_footprints_v1 '
+                    '(kind,name,payload,updated_at_utc) VALUES(?,?,?,?)',
+                    (kind, resolved_name, payload, updated_at))
+        # A durable automatic run also projects the deduplicated public reference.
+        # Without one the geometry is still durable, and reference_read falls
+        # back to the observed/learned tables.
+        if notice_run_ref is not None:
+            self.remember_public_reference(
+                self.token('type', kind), 'building_footprint',
+                {'footprint': merged}, name=resolved_name,
+                observation=observation, notice_run_ref=notice_run_ref)
+        return merged
 
     def pending_reference_notices(self, *, scope=None, run_ref=None, limit=64):
         """Read a page of unhanded notices, retaining their original provenance."""
@@ -323,8 +523,9 @@ class PanelKnowledge:
             try:
                 rows=self.db.execute(
                     "SELECT token,payload FROM public_reference_v1 WHERE scope=? "
-                    "AND json_extract(payload,'$.name')=? ORDER BY token",
-                    (self.scope,name)).fetchall()
+                    "AND (json_extract(payload,'$.name')=? OR "
+                    "json_extract(payload,'$.sources.\"detector_knowledge:\".facts.name')=?) "
+                    "ORDER BY token", (self.scope,name,name)).fetchall()
             except sqlite3.DatabaseError:
                 rows=[]
             if not rows:
@@ -334,8 +535,9 @@ class PanelKnowledge:
                         'WHERE scope=? ORDER BY token',(self.scope,)):
                     try:payload=json.loads(value)
                     except (TypeError,ValueError):continue
-                    stored=payload.get('name') if isinstance(payload,dict) else None
-                    if isinstance(stored,str) and stored.casefold()==name.casefold():
+                    if not isinstance(payload,dict):continue
+                    names=(payload.get('name'),_detector_reference_name(payload))
+                    if any(isinstance(stored,str) and stored.casefold()==name.casefold() for stored in names):
                         matches.append((key,value))
                 rows=matches if len(matches)==1 else []
             capabilities=self._capability_by_name(name)
@@ -343,10 +545,32 @@ class PanelKnowledge:
                 entry=json.loads(rows[0][1])
                 if capabilities is not None:
                     entry={**entry,'unit_capabilities':capabilities}
+                    if capabilities.get('footprint') is not None:
+                        entry['footprint']=capabilities['footprint']
+                entry=self._with_detector(entry,self.kind_for_token(rows[0][0]))
                 return {'status':'ok','source':'knowledge',
                         'applicability':'lawfully_observed_in_current_scope',
                         'live_unit_snapshot':False,'entry':entry}
             if capabilities is not None:
+                entry={'token':capabilities['token'],
+                       'name':capabilities['name'],
+                       'unit_capabilities':capabilities}
+                if capabilities.get('footprint') is not None:
+                    entry['footprint']=capabilities['footprint']
+                return {'status':'ok','source':'knowledge',
+                        'applicability':('lawfully_observed_in_current_scope'
+                                         if capabilities['status']=='current_mission'
+                                         else 'carried_from_prior_mission'),
+                        'live_unit_snapshot':False,'entry':entry}
+            return {'status':'not_learned','source':'knowledge','name':name}
+        if token is not None:
+            row=self.db.execute('SELECT payload FROM public_reference_v1 WHERE scope=? AND token=?',
+                                (self.scope,token)).fetchone()
+            kind=self.kind_for_token(token)
+            capabilities=self.unit_capabilities(kind) if kind is not None else None
+            if row is None:
+                if capabilities is None or capabilities.get('footprint') is None:
+                    return {'status':'not_learned','source':'knowledge','token':token}
                 return {'status':'ok','source':'knowledge',
                         'applicability':('lawfully_observed_in_current_scope'
                                          if capabilities['status']=='current_mission'
@@ -354,19 +578,15 @@ class PanelKnowledge:
                         'live_unit_snapshot':False,
                         'entry':{'token':capabilities['token'],
                                  'name':capabilities['name'],
-                                 'unit_capabilities':capabilities}}
-            return {'status':'not_learned','source':'knowledge','name':name}
-        if token is not None:
-            row=self.db.execute('SELECT payload FROM public_reference_v1 WHERE scope=? AND token=?',
-                                (self.scope,token)).fetchone()
-            if row is None:return {'status':'not_learned','source':'knowledge','token':token}
+                                 'unit_capabilities':capabilities,
+                                 'footprint':capabilities['footprint']}}
             entry=json.loads(row[0])
-            kind=self.kind_for_token(token)
-            capabilities=self.unit_capabilities(kind) if kind is not None else None
             if capabilities is not None:
                 entry={**entry,'unit_capabilities':capabilities}
+                if capabilities.get('footprint') is not None:
+                    entry['footprint']=capabilities['footprint']
             return {'status':'ok','source':'knowledge','applicability':'lawfully_observed_in_current_scope',
-                    'live_unit_snapshot':False,'entry':entry}
+                    'live_unit_snapshot':False,'entry':self._with_detector(entry,kind)}
         if cursor is not None and not self.db.execute('SELECT 1 FROM public_reference_v1 WHERE scope=? AND token=?',
                                                       (self.scope,cursor)).fetchone():
             return {'status':'rejected','reason':'invalid_reference_cursor','source':'knowledge'}
@@ -386,9 +606,15 @@ class PanelKnowledge:
         return {'status':'ok','source':'knowledge','entries':entries,
                 'next_cursor':rows[limit-1][0] if len(rows)>limit else None}
 
+    def _with_detector(self, entry, kind):
+        if kind is not None and self.detector(kind) is True:
+            entry['detector']=True
+            name=_detector_reference_name(entry)
+            if name:entry['name']=name
+        return entry
+
     def token(self, category, value):
-        digest=hashlib.sha256(f'{self.salt}:{category}:{value}'.encode()).hexdigest()[:16]
-        return f'{category}:{digest}'
+        return panel_token(self.salt,category,value)
 
     def observe_grade(self, owner, group_id, grade):
         if 0<=owner<12 and 0<=group_id<61:
@@ -479,6 +705,11 @@ class PanelKnowledge:
             if self._has_kind_row(schema,'learned_unit_detector_v1',kind):
                 return True
         return None
+
+    def detector_tokens(self):
+        """Known positive types in the current scope's opaque token space."""
+        return {self.token('type',kind) for schema in self._learning_schemas()
+                for (kind,) in self.db.execute(f'SELECT kind FROM {schema}.learned_unit_detector_v1')}
 
     def _has_kind_row(self, schema, table, kind):
         if not self._learning_table_exists(schema, table):
@@ -950,7 +1181,7 @@ class PanelKnowledge:
                 seen.add(name);merged.append({'name':name})
         return merged
 
-    def _capability_result(self,kind,name,status,values):
+    def _capability_result(self,kind,name,status,values,footprint=None):
         result={'token':self.token('type',kind),
                 'name':name if name is not None else self._catalog_name(kind),
                 'status':status}
@@ -962,6 +1193,8 @@ class PanelKnowledge:
         if not present and status=='current_mission':
             for key in ('production_options','research_options','skills','build_options'):
                 result[key]=[]
+        if isinstance(footprint,dict) and footprint:
+            result['footprint']=footprint
         return result
 
     @staticmethod
@@ -1144,8 +1377,13 @@ class PanelKnowledge:
     def _unavailable_options(cls,current,historical):
         """Options seen in prior missions that this mission's card no longer shows."""
         unavailable={}
+        # A worker's build label may come from an older production card or
+        # the current build submenu. Both describe the same unit's capability.
+        build_categories=('production_options','build_options')
+        build_names=cls._capability_names(current.get('production_options')) | cls._capability_names(
+            current.get('build_options'))
         for key in ('production_options','research_options','skills','build_options'):
-            present=cls._capability_names(current.get(key))
+            present=build_names if key in build_categories else cls._capability_names(current.get(key))
             missing=[item for item in historical.get(key,())
                      if isinstance(item,dict) and isinstance(item.get('name'),str)
                      and item['name'] not in present]
@@ -1154,19 +1392,26 @@ class PanelKnowledge:
 
     def unit_capabilities(self,kind):
         hist_name,hist_values=self._historical_cumulative_capabilities(kind)
+        footprint_name,footprint=self._building_footprint_material(kind)
+        current_footprint=self.has_current_scope_building_footprint(kind)
         row=self.db.execute('SELECT name,payload FROM main.observed_unit_capabilities_v1 '
                             'WHERE scope=? AND kind=?',(self.scope,kind)).fetchone()
         if row is None:
             if any(hist_values.values()):
-                return self._capability_result(kind,hist_name,'prior_mission',hist_values)
+                return self._capability_result(
+                    kind,hist_name or footprint_name,'prior_mission',hist_values,footprint)
+            if footprint is not None:
+                status='current_mission' if current_footprint else 'prior_mission'
+                return self._capability_result(
+                    kind,footprint_name,status,hist_values,footprint)
             return None
         values=self._capability_lists(row[1]) or {
             'production_options':[],'research_options':[],'skills':[],
             'build_options':[]}
-        if not (any(values.values()) or any(hist_values.values())):
+        if not (any(values.values()) or any(hist_values.values()) or footprint is not None):
             return None
         result=self._capability_result(
-            kind,row[0] or hist_name,'current_mission',values)
+            kind,row[0] or hist_name or footprint_name,'current_mission',values,footprint)
         unavailable=self._unavailable_options(values,hist_values)
         if unavailable:
             result['unavailable_in_current_mission']=unavailable
@@ -1178,8 +1423,15 @@ class PanelKnowledge:
             kinds.update(kind for (kind,) in self.db.execute(
                 f'SELECT DISTINCT kind FROM {schema}.learned_unit_capabilities_v1')
                 if type(kind) is int)
+            if self._learning_table_exists(schema,'learned_building_footprints_v1'):
+                kinds.update(kind for (kind,) in self.db.execute(
+                    f'SELECT DISTINCT kind FROM {schema}.learned_building_footprints_v1')
+                    if type(kind) is int)
         kinds.update(kind for (kind,) in self.db.execute(
             'SELECT DISTINCT kind FROM main.observed_unit_capabilities_v1')
+            if type(kind) is int)
+        kinds.update(kind for (kind,) in self.db.execute(
+            'SELECT DISTINCT kind FROM main.observed_building_footprints_v1')
             if type(kind) is int)
         rows=[self.unit_capabilities(kind) for kind in kinds]
         rows=[row for row in rows if row is not None]

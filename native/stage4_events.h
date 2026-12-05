@@ -126,38 +126,69 @@ static int stage4_event_ready(void) {
     stage4_events_lifecycle();
     return SCAPI_State.events_enabled!=0;
 }
-static DWORD stage4_event_append(DWORD kind,int x,int y,DWORD color,const BYTE *text,DWORD count) {
+static DWORD stage4_event_append_at(DWORD tick,DWORD kind,int x,int y,DWORD color,const BYTE *text,DWORD count) {
     ScapiEventInput in;DWORD result;
     memset(&in,0,sizeof(in));in.epoch=event_stream->epoch;
-    in.tick=real_tick();in.type=kind;in.x=x;in.y=y;in.color=color;
+    in.tick=tick;in.type=kind;in.x=x;in.y=y;in.color=color;
     in.text=text;in.text_bytes=count;
     result=scapi_event_append(event_stream,&in,0);
     if(result)SCAPI_State.events_fault=result;
     return result;
+}
+static DWORD stage4_event_append(DWORD kind,int x,int y,DWORD color,const BYTE *text,DWORD count) {
+    return stage4_event_append_at(real_tick(),kind,x,y,color,text,count);
 }
 static DWORD stage4_publish(DWORD kind,int x,int y,DWORD token) {
     if(!stage4_event_ready())return SCAPI_EVENT_E_EPOCH;
     return stage4_event_append(kind,x,y,token,0,0);
 }
 #ifdef SCAPI_STAGE5
-#include "stage5_weapon_feedback.h"
 #include "stage5_minimap_ping.h"
+#include "stage5_weapon_feedback.h"
 #endif
 static void __cdecl stage4_event_callback(DWORD kind,ScapiHookRegisters *r) {
     if(!stage4_event_ready())return;
 #ifdef SCAPI_STAGE5
     if(kind==S5_EVENT_MINIMAP_PING) {stage5_minimap_ping_capture(r);return;}
     if(kind==S5_EVENT_NUCLEAR_WARNING) {
-        /* 46966B is after the real local-player/UI-context display gates.
-           The only permitted caller is NukeLaunch's actual warning display;
-           this function has pushed nothing before the hook. No missile,
-           target or owner coordinates are copied into a global warning. */
-        DWORD sp=r->saved_esp+4;
+        /* 46966B is after the native local-player and UI-context display gates.
+           The warning and other HUD text share this one display path. This
+           function has pushed nothing before the hook. */
+        DWORD sp=r->saved_esp+4,i,n=0,caller,type=S5_EVENT_UI_ERROR;
+        const BYTE *p;
+        BYTE text[SCAPI_EVENT_TEXT_BYTES];
         if(sp<r->saved_esp || !readable((void*)(uintptr_t)sp,4)) {
             stage5_notification_fault(SCAPI_EVENT_E_ARGUMENT);return;
         }
-        if(*(DWORD*)(uintptr_t)sp==(DWORD)(uintptr_t)AT(0x435250))
-            stage4_event_append(S5_EVENT_NUCLEAR_WARNING,0,0,0,0,0);
+        caller=*(DWORD*)(uintptr_t)sp;
+        if(caller==(DWORD)(uintptr_t)AT(0x435250)) {
+            stage4_event_append(S5_EVENT_NUCLEAR_WARNING,0,0,0,0,0);return;
+        }
+        /* 420D73 asks the shared 448900 advisor to display stat_txt entry
+           875 for a depleted geyser. The advisor's two saved registers
+           precede its own caller. Classify by that origin and keep the
+           displayed text in the game's language. */
+        if(caller==(DWORD)(uintptr_t)AT(0x448939) &&
+           readable((void*)(uintptr_t)sp,16) &&
+           ((DWORD*)(uintptr_t)sp)[3]==(DWORD)(uintptr_t)AT(0x420d78))
+            type=S5_EVENT_VESPENE_GEYSER_DEPLETED;
+        /* Offline register-only calls are valid empty probes, never faults. */
+        if(!r->ecx)return;
+        p=(const BYTE*)(uintptr_t)r->ecx;
+        /* Native46966B copies at most218 bytes. Check only the prefix needed
+           for the next byte: a short string ending at a mapping edge must not
+           be rejected by a whole-buffer probe. A full218-byte string is the
+           native truncation case, not an oversize fault. */
+        for(i=0;i<SCAPI_EVENT_TEXT_BYTES;++i) {
+            BYTE c;
+            if(!readable(p,i+1u)) {
+                stage5_notification_fault(SCAPI_EVENT_E_ARGUMENT);return;
+            }
+            c=p[i];
+            if(!c)break;
+            if(c>=32 || c==9 || c==10)text[n++]=c;
+        }
+        if(n)stage4_event_append(type,0,0,0,text,n);
         return;
     }
     if(kind==S5_HOOK_WEAPON_DAMAGE || kind==S5_HOOK_WEAPON_MELEE || kind==S5_HOOK_WEAPON_BULLET) {
@@ -216,6 +247,12 @@ static void __cdecl stage4_event_callback(DWORD kind,ScapiHookRegisters *r) {
         BYTE *u=(BYTE*)(uintptr_t)r->edi,*sp;int x,y;
         DWORD s=SCAPI_State.minimap_scale,w=SCAPI_State.minimap_width,h=SCAPI_State.minimap_height;
         int left=SCAPI_State.minimap_left,top=SCAPI_State.minimap_top;
+#ifdef SCAPI_STAGE5
+        /* A proven offscreen victim uses its own clock, including duplicate
+           native alarms. Otherwise this actual HUD callback keeps its original
+           minimap-only event below. Its native Space target remains separate. */
+        if(stage5_attack_generic(u))return;
+#endif
         if(!valid_unit(u) || u[0x4c]!=U32(0x4f30c0) || !s || !w || !h || w>128 || h>128 ||
            w*s!=SCAPI_State.width_tiles*32u || h*s!=SCAPI_State.height_tiles*32u)return;
         sp=*(BYTE**)(u+12);x=*(short*)(sp+20);y=*(short*)(sp+22);
@@ -332,6 +369,9 @@ static DWORD stage4_events_request(void) {
 #endif
     stage4_events_flags();
     if(result!=SC_HOOK_OK) {stage4_events_stop();SCAPI_State.events_fault=0x100u+result;return SC_UNINITIALIZED;}
+#ifdef SCAPI_STAGE5
+    stage5_attack_reset();
+#endif
     stage4_contacts_restart();SCAPI_State.events_enabled=1;return SC_OK;
 }
 #endif

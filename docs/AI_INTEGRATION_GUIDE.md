@@ -60,14 +60,14 @@ These commands are for a future setup task authorized by the user. `$Python` and
 
 The default build creates:
 
-- `build/stage5/scapi_stage5_v55_stability.dll`
-- the byte-identical `build/stage5/scapi_stage5_v55_next_episode.dll`
-- `build/stage5/stage5_loader_v55_stability.exe`
-- `build/stage5/stage5_loader_v55_next_episode.exe`
+- `build/stage5/scapi_stage5_v61_gas_depletion.dll`
+- the byte-identical `build/stage5/scapi_stage5_v61_next_episode.dll`
+- `build/stage5/stage5_loader_v61_gas_depletion.exe`
+- `build/stage5/stage5_loader_v61_next_episode.exe`
 
 [The builder](../tools/build_native.py) compiles, checks PE32/x86 output and verifies each loader's embedded exact DLL path. It does not execute the loader. It refuses existing outputs and competing build ownership. Do not delete a lock or overwrite an image merely to retry a build; determine who owns it and whether an image may still be resident. `--output-dir` is useful for isolated compilation, but default clients and loader preparation accept specific approved paths. An arbitrary successful build directory is not automatically a supported live installation.
 
-Use **v55 / ABI 27** for the integration described here; the stability and next-episode images pair a 676-byte `ScapiState` with a 68-byte `ScapiOwnUnit`. `--visible-phase-diagnostic` builds a separate **v50 / ABI 28** diagnostic candidate. The current `NativeCleanupAttempt` verifier supports v55 / ABI 27 and retains v54/v53/v52/v51/v49 legacy candidate recognition; a v50 build is not a drop-in end-to-end replacement.
+Use **v61 / ABI 27** for the integration described here; the gas-depletion and next-episode images pair a 676-byte `ScapiState` with a 68-byte `ScapiOwnUnit`. `--visible-phase-diagnostic` builds a separate **v50 / ABI 28** diagnostic candidate. The current `NativeCleanupAttempt` verifier supports v61 / ABI 27 and retains v60/v59/v58/v57/v56/v55/v54/v53/v52/v51/v49 legacy candidate recognition; a v50 build is not a drop-in end-to-end replacement.
 
 Import success is a local dependency result. `Stage5(pid, ...)` is not an import check: it opens a real bridge connection, creates/opens stores and starts owned workers, including the game-exit cursor reset waiter. Do not construct it until the host preparation below is complete.
 
@@ -85,7 +85,7 @@ The host must provide the following implementation, or prove that an existing ho
 | Responsibility | Repository primitive | Host work still required |
 | --- | --- | --- |
 | Prepare native execution | [`prepare_loader_runtime`](../tools/native_loader_runtime.py) | Verify game identity/layout and installation state; preserve pre-install originals; launch and own the actual loader process. |
-| Capture events | [`StreamReader`, collector `main`](../tools/stage4_event_collector.py), [`Journal`](../tools/stage4_event_journal.py) | Match the v55 client, manage collector startup/handshake/exit and persist before native ACK. |
+| Capture events | [`StreamReader`, collector `main`](../tools/stage4_event_collector.py), [`Journal`](../tools/stage4_event_journal.py) | Match the v61 client. Manage collector startup, handshake and exit, and persist before native ACK. |
 | Public API | [`Stage5`](../scapi/stage5.py) | Choose stores, preserve identity and serialize access on its owning worker. |
 | Request boundary | [`ReadyRuntime`](../scapi/player_runtime.py) | Supply bound API/events/lifecycle, log, profile and run; implement model/tool transport. |
 | Automatic information | [`AutomaticInformation`, `DeliveryOutbox`](../scapi/automatic_information.py) | Schedule sampling and implement durable publisher, transport receipts and delivery effects. |
@@ -107,14 +107,16 @@ The game-exit cursor waiter uses `SPI_SETCURSORS` to reset the system pointer sc
 
 ### 4.2 Establish capture and session ownership
 
-For v55 / ABI 27 use `tools.stage5_client.Client`. The collector's CLI defaults to a Stage4 client; do not run it unmodified and assume v55 compatibility. A v50 / ABI 28 diagnostic candidate requires its matching visible-phase transport instead; v54/v53/v52/v51/v49 artifacts remain recognized only for cleanup of prior attempts.
+For v61 / ABI 27 use `tools.stage5_client.Client`. The collector's CLI defaults to a Stage4 client; bind the collector explicitly to the matching Stage5 client. A v50 / ABI 28 diagnostic candidate requires its matching visible-phase transport instead; v60/v59/v58/v57/v56/v55/v54/v53/v52/v51/v49 artifacts remain recognized only for cleanup of prior attempts.
 
 Two integration choices exist:
 
 - Embed `tools.stage4_event_collector.main(client_factory=Stage5Client, evidence_stage=..., evidence_root=...)` in a host-owned collector entrypoint. `main` reads `sys.argv`; its `--pid`, `--capacity`, `--batch-limit`, `--poll-ms`, `--journal`, `--status-file`, `--stop-file` are explicit. The existing wrapper restricts its evidence root and output paths to a checkout-local tree. Use unused status/stop paths for each actual attempt.
 - Implement equivalent ownership using `StreamReader` and `Journal`. This requires the same generation checks, durable writes, ACK order and cleanup as the existing collector.
 
-The initial sequence is `capture-start` → fresh `events_generation` → `StreamReader(client, generation)` → `Journal.start_run(reader.epoch)` → verified open journal/native capture binding. `Journal.append(..., ack=reader.acknowledge)` persists the batch before ACK. Wait for and validate the actual running handshake, including process creation time, epoch, capacity and capture generation.
+The host must serialize capture ownership within each exact game process. Before a new `capture-start`, verify the prior generation's successful `capture-stop`, final durable drain, closed journal and collector exit. The game process reuses its native event ring across generations. Keep actions closed if any prior result is unclear and inspect the original binding.
+
+The initial sequence is `capture-start` → fresh `events_generation` → `StreamReader(client, generation, acknowledger=True)` → `Journal.start_run(reader.epoch)` → verified open journal/native capture binding. The collector persists each batch before advancing the native cursor and holds a single writer lease for that capture binding. The writer advances the event header independently of the game action mailbox. A read-only reader leaves the cursor alone. Use `Journal.append(..., ack=reader.acknowledge)`. After the final drain, close the writer on its owning thread to release its lease. Wait for and validate the actual running handshake, including process creation time, epoch, capacity and capture generation.
 
 Keep these identifiers distinct:
 
@@ -274,15 +276,44 @@ Eligible own-unit rows can carry a derived coarse `stationary_s` of `15`, `30`, 
 
 A captured `offscreen_non_enemy_contact` event reports `relation` as `allied`, `rescuable` or `neutral`. It is informational, not an enemy threat; it identifies no attacker and grants no action permission.
 
-### 5.7 Apply v55 card, placement, Tip and event additions
+### 5.7 Apply command-card and placement feedback
 
-Enabled `command_card` button rows can carry `cost` (`minerals`, `gas`, `supply`, `energy`; zero fields omitted); disabled rows can carry `disabled_text`. A targeting or placing card includes `target_action: "target_at"`. A rejected `not_applied` can add the newly displayed native `error_text`. Selected-panel knowledge separates loaded category 5 `production_options` from category 4 `research_options`. Persistent skills and the cross-mission union available with an `official_standard` shared store are automatic `learned_capabilities` entries with `status` `current_mission` or `prior_mission` and current-mission precedence; `unavailable_in_current_mission` is sparse. Capability entries are learned facts; none of these fields alone establishes current enablement or permission.
+Enabled `command_card` button rows can carry `cost` (`minerals`, `gas`, `supply`, `energy`; zero fields omitted); disabled rows can carry `disabled_text`. A targeting or placing card includes `target_action: "target_at"`. A rejected `not_applied` can add the newly displayed native `error_text`. Selected-panel knowledge separates loaded category 5 `production_options` from category 4 `research_options`. Persistent skills and the cross-mission union available with an `official_standard` shared store are automatic `learned_capabilities` entries with `status` `current_mission` or `prior_mission` and current-mission precedence; `unavailable_in_current_mission` is sparse. Capability entries are learned facts. Determine current button enablement and action permission from current observations.
+
+Legally observed building dimensions and optional Addon geometry appear as `footprint` in unit capabilities and the static knowledge reference. The footprint includes pixel and tile dimensions and the corresponding 16-pixel terrain grid size when those dimensions are known. An explicitly configured `official_standard` shared store can reuse the static geometry across missions. Current placement comes from a fresh `build_sites`, `placement_preview` or `placement_grid`.
 
 While the native redraw guard `0x68c9dc` is set, card/cargo requests may be held for up to 120 ms before returning `observation_pending` (native `SC_OBSERVATION_PENDING`). This definite non-execution does not charge cadence; the API persists any completed automatic observation and resubmits at most once, and a second pending reply is a rejection. If the current-card probe for `activate_button` returns a transient `busy`, stop and re-observe; never execute from a stale cached card identity. `queued=True` on a non-queueable button returns `queue_not_supported_on_button` (native `SC_QUEUE_NOT_SUPPORTED`, `31`). Pressing an unrelated button while a target mode is active returns `target_mode_not_cancelled`, with `pending_button_name` when known; native `SC_PENDING_TARGET` blocks unrelated card button commands until a verified `cancel_pending`.
 
 Pending addon placement uses `AddonPlacementSearch`: at most four previews per scan, parent-site first, transient `busy` re-probed on the next scan without consuming `tried`, and an immediate stop on `outcome_unknown` without switching candidates or retrying. If selection, target or camera identity changes, expect `placement_changed_during_preview` and no command.
 
-`TipsRuntime.reference_read(query=..., limit=..., cursor=...)` searches only Tips already offered to this profile. It case-insensitively matches the complete query as a substring, or every whitespace-separated token, across id, text, unit names and button names. `query` cannot be combined with `tip_id` or `cursor`; use `next_cursor` for pagination. Offscreen own damage is `own_under_attack` with `offscreen=True` and a `minimap_pixel`, but no attacker, weapon or world position. It is informational and grants no action permission. Objective evidence strips leading bullets and rejects empty, `S`, `MISSION OBJECTIVES` or `OBJECTIVES` residue.
+`Stage5.placement_grid(ticket)` is a trusted-host read for an active placement with a complete current `TargetTicket`. An observed result contains `grid` rows at 32-pixel origins, viewport and generation fields, `terrain_grid`, optional `creep_grid`, footprint geometry and `engine_click_offset`. `G` is visibly valid, `R` is blocked and `F` is explored fog where a direct attempt is allowed and hidden conditions remain unknown. Use `grid_origin` with the row and column to locate the building's top-left. Use the click offset to derive the engine click point. A changed selection, target or camera invalidates the observation.
+
+Pass the whole observed result to `scapi.placement_grid_image.placement_raster(grid)` to obtain `{encoding: "png_base64", width, height, data}`. A host that already calls `AutomaticInformation.action_feedback(...)` can receive these rows and optional `raster` under `placement_grid` after an action enters real placement mode or an applied camera-changing action while placement is still pending. The text rows remain usable if rendering fails. When a host needs to render its own observed grid, use:
+
+```python
+from scapi.placement_grid_image import placement_raster
+
+placement = api.placement_grid(current_target_ticket)
+if placement["status"] == "observed":
+    rows = placement["grid"]
+    png = placement_raster(placement)
+```
+
+Use the current `TargetTicket` supplied by the verified placement. `rows` carries the text grid and `png["data"]` carries the base64-encoded image.
+
+During a verified pending Land operation, `build_sites` can return `placement: "land"`, the current target generation and a `landing` summary for the selected flying building. The summary contains observed legal and explored-fog counts. When a visible legal start is available it also includes `first_legal_start` and `engine_click_point`. Sampling a site or grid does not issue a command.
+
+### 5.8 Interpret map clues, events and offered Tips
+
+The trusted host can call `scapi.minimap_display.read_minimap_display(target, geometry, capture=..., viewport=...)` with current HUD geometry and a synchronous capture callback. The callback verifies authorization, exact process identity and foreground ownership before and after sampling fresh 640×480 packed RGB pixels. The helper crops the visible minimap and returns a text grid, a PNG raster and color-region markers. Marker regions are visual evidence. Optional `viewport_appearance` uses the same frame, lawful current viewport and fog evidence. Persistent samples and name matches additionally require an appearance store and a successful fresh `confirm_current` callback. Treat a match as a possible visual resemblance.
+
+The own-unit overview can link an eligible carried mission item to its worker using `carried_by` and can follow the observed carrier or transport for its position. A worker carrying an eligible item without an own item row may expose `carrying_mission_item` with its name and knowledge token. The visible building projection can include `building_appearance.damage_effect_count` when legally visible.
+
+`EventLog` exposes original local display text as `ui_error` and `vespene_geyser_depleted`. Ordinary story text and the separate nuclear event retain their own types. These journal records are independent of a button response's `error_text`.
+
+An `own_under_attack` alert with `offscreen=True` provides a `minimap_pixel`. A location alert for a victim wholly outside the visible viewport also provides a derived `camera_target` and may include an opaque `victim_entity_token`. Repeated location alerts are at least two real seconds apart per victim. The alert grants no action permission and does not expose the attacker, weapon, HP or precise victim world position. Qualifying visible weapon impacts keep their existing on-screen feedback.
+
+`TipsRuntime.reference_read(query=..., limit=..., cursor=...)` searches only Tips already offered to this profile. It case-insensitively matches the complete query as a substring, or every whitespace-separated token, across id, text, unit names and button names. `query` cannot be combined with `tip_id` or `cursor`; use `next_cursor` for pagination. Objective evidence strips leading bullets and rejects empty, `S`, `MISSION OBJECTIVES` or `OBJECTIVES` residue.
 
 ## 6. Instructions for the game-playing AI
 
@@ -321,7 +352,7 @@ request = {
 
 The variables are actual delivered values, not placeholders to send literally. Do not execute this example as an unsolicited game action.
 
-Additional semantics are in `Stage5.control_guide()` and the current [implementation](../scapi/stage5.py): selection is at most twelve actual units; own selected units can receive permitted offscreen orders, while initiating production/research/upgrades/construction requires actors on screen. World pixels, 32-pixel tiles, 8-pixel walk cells and minimap pixels are distinct domains. Native validation remains authoritative for each action. Absence, `unavailable`, unknown terrain and old sightings are not zero, empty space or proof of safety. Existing human pause belongs to the human.
+A selection holds up to twelve units. Moving the camera preserves the selection ticket while the selection stays the same. For example, you can select your Barracks, move the camera elsewhere and train a unit using an enabled button on its current command card. The same rule applies to research, upgrades, skills and entering Addon placement mode. Point and box selection and ground placement clicks still require coordinates inside the current viewport. See [`Stage5.control_guide()`](../scapi/stage5.py). World pixels, 32-pixel tiles, 8-pixel walk cells and minimap pixels are distinct domains. Native validation remains authoritative for each action. Absence, `unavailable`, unknown terrain and old sightings are not zero, empty space or proof of safety. Existing human pause belongs to the human.
 
 ### Interpret outcomes before choosing another action
 
@@ -355,13 +386,13 @@ Optional player requests `save_game`, `load_game`, `restart_mission` require act
 5. Before resuming after any resolved menu operation, including save/objectives, restore and verify capture and owned API workers. If `runtime.suspend()` was used, construct fresh API/EventLog objects and call `runtime.attach(...)` only after the verified capture handshake and applicable lifecycle binding. Complete startup delivery/readiness and restore the delivered settings before re-enabling actions. `host_finish` returning `gameplay` does not perform these steps; constructing fresh Python objects does not require reinstalling an already healthy resident image.
 6. Reconcile an unknown outcome only through `host_reconcile` with fresh independent evidence, not replayed menu input. Preserve the 300-second save cooldown and registered save-slot rules.
 
-Do not save, restart or enter the next mission merely because an operation is available. Follow the user's requested gameplay scope. Default v55 has no generally verified victory-detection promise; a v50 diagnostic field is not proof of automatic full-mission progression.
+Do not save, restart or enter the next mission merely because an operation is available. Follow the user's requested gameplay scope. Default v61 has no generally verified victory-detection promise; a v50 diagnostic field is not proof of automatic full-mission progression.
 
 ## 8. Stop and release ownership
 
 Design shutdown before enabling gameplay. `finish`, `runtime.finished`, `Stage5.close()`, a collector exit or a loader exit is not complete native withdrawal.
 
-For the current v55 / ABI 27 binding:
+For the current v61 / ABI 27 binding:
 
 1. Freeze new player actions and stop scheduling new reads; disable action admission and settle/inspect in-flight work without replaying unknown operations.
 2. Stop the owned collector through its normal stop mechanism and await actual exit. Require matching identity/generation, successful capture stop, final durable drain, closed journal and no cleanup error. A final `running=False` flag alone is insufficient.
@@ -372,7 +403,7 @@ For the current v55 / ABI 27 binding:
 
 Do not close the only client needed for restoration verification before cleanup finishes. Inspect `Stage5.close()` and `ReadyRuntime.suspend()` when wiring ownership: they have their own worker/store/disarm effects, and are not substitutes for the restoration protocol. Native images may remain inert until ordinary game exit.
 
-For a later mission, `build_episode_candidate(compiler=...)` creates a unique v55 image/loader pair and returns `(str(dll), Path(loader))`; v54/v53/v52/v51/v49 episode names remain recognized for cleanup only. It does not attach the candidate. The host must bind all transports to that approved candidate, prove the previous image fully withdrawn, preserve old resident identities and establish a fresh installation/capture/runtime scope. Do not treat this helper as an unlimited, already validated cross-mission launcher.
+For a later mission, `build_episode_candidate(compiler=...)` creates a unique v61 image/loader pair and returns `(str(dll), Path(loader))`; v60/v59/v58/v57/v56/v55/v54/v53/v52/v51/v49 episode names remain recognized for cleanup only. It does not attach the candidate. The host must bind all transports to that approved candidate, prove the previous image fully withdrawn, preserve old resident identities and establish a fresh installation/capture/runtime scope. Do not treat this helper as an unlimited, already validated cross-mission launcher.
 
 ## 9. Verify and report at the achieved level
 

@@ -13,8 +13,20 @@ class State(BaseState):
     _fields_=[(name,C.c_uint32) for name in EXTRA_FIELDS]
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'build/stage5/scapi_stage5_v55_stability.dll'
-PRIOR_CANDIDATES=(ROOT/'build/stage5/scapi_stage5_v54_stability.dll',
+CANDIDATE=ROOT/'build/stage5/scapi_stage5_v61_gas_depletion.dll'
+PRIOR_CANDIDATES=(ROOT/'build/stage5/scapi_stage5_v60_offscreen_alerts.dll',
+                  ROOT/'build/stage5/scapi_stage5_v60_next_episode.dll',
+                  ROOT/'build/stage5/scapi_stage5_v59_placement_alerts.dll',
+                  ROOT/'build/stage5/scapi_stage5_v59_next_episode.dll',
+                  ROOT/'build/stage5/scapi_stage5_v58_game_api.dll',
+                  ROOT/'build/stage5/scapi_stage5_v58_next_episode.dll',
+                  ROOT/'build/stage5/scapi_stage5_v57_damage_overlay.dll',
+                  ROOT/'build/stage5/scapi_stage5_v57_next_episode.dll',
+                  ROOT/'build/stage5/scapi_stage5_v56_ui_error.dll',
+                  ROOT/'build/stage5/scapi_stage5_v56_next_episode.dll',
+                  ROOT/'build/stage5/scapi_stage5_v55_stability.dll',
+                  ROOT/'build/stage5/scapi_stage5_v55_next_episode.dll',
+                  ROOT/'build/stage5/scapi_stage5_v54_stability.dll',
                   ROOT/'build/stage5/scapi_stage5_v53_stability.dll',
                   ROOT/'build/stage5/scapi_stage5_v52_cargo_stationary.dll',
                   ROOT/'build/stage5/scapi_stage5_v51_perception_fixes.dll',

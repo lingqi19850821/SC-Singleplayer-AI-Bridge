@@ -349,9 +349,20 @@ class Stage4(Actions):
         if s['epoch']!=self._epoch:return {'status':'rejected','reason':'stale_epoch'}
         if not s['active'] or not s['minimap_width'] or not s['minimap_height']:
             return {'status':'unavailable'}
-        return {'status':'available','coordinate_space':'screen_integer_pixels',
-                'map_image':{'left':s['minimap_left'],'top':s['minimap_top'],
-                             'width':s['minimap_width'],'height':s['minimap_height']}}
+        image={'left':s['minimap_left'],'top':s['minimap_top'],
+               'width':s['minimap_width'],'height':s['minimap_height']}
+        result={'status':'available','coordinate_space':'screen_integer_pixels','map_image':image}
+        scale, width_tiles, height_tiles=(s.get(key) for key in
+                                          ('minimap_scale','width_tiles','height_tiles'))
+        # Use the exact map bounds only when they agree with the same probe's
+        # displayed minimap transform, as required by the native click path.
+        if (all(type(value) is int for value in
+                (scale,width_tiles,height_tiles,image['width'],image['height']))
+                and 0<scale<=64 and 0<image['width']<=128 and 0<image['height']<=128
+                and image['width']*scale==width_tiles*32
+                and image['height']*scale==height_tiles*32):
+            result['world_pixels']={'width_px':width_tiles*32,'height_px':height_tiles*32}
+        return result
 
     def move_minimap(self,ticket,pixel_x,pixel_y):
         """One native Move for the real selected group; camera stays in place."""

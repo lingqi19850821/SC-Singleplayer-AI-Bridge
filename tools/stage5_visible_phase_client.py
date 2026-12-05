@@ -1,6 +1,6 @@
 """Explicit opt-in transport for the v50 diagnostic candidate; never installs it.
 
-The default stage5_client remains v49 / ABI 27. Selecting this class requires
+The default stage5_client uses v61 / ABI 27. Selecting this class requires
 the separate v50 DLL and rejects old residents with the normal ABI check.
 """
 import ctypes as C

@@ -12,6 +12,7 @@ import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
 from .addon_placement import AddonPlacementSearch
+from .panel_knowledge import normalize_building_footprint
 from .terrain_reference import build_screen_terrain
 
 
@@ -481,6 +482,7 @@ class AutomaticInformation:
         self._scan_api = None
         self._scan_records = None
         self._scan_advances = None
+        self._alert_poll_head = None
         self.feedback_cache = {}
         self.feedback_revision = 0
         self._enemy_frame = {}
@@ -490,7 +492,12 @@ class AutomaticInformation:
         self._addon_search = AddonPlacementSearch()
         self._completion_stream = uuid.uuid4().hex
         if outbox is not None:
-            outbox.reference_knowledge=getattr(getattr(runtime,'api',None),'_knowledge',None)
+            knowledge=getattr(getattr(runtime,'api',None),'_knowledge',None)
+            outbox.reference_knowledge=knowledge
+            if knowledge is not None:
+                # Lawful build-site/addon geometry learned by this automatic run
+                # may emit its own deduplicated knowledge notice.
+                knowledge.notice_run_ref=getattr(runtime,'run_ref',None)
 
     DISCRETE_THREAT_EVENTS = frozenset((
         'own_under_attack', 'enemy_in_view', 'offscreen_enemy_contact',
@@ -740,6 +747,59 @@ class AutomaticInformation:
         self.publish([{'source':'placement_preview','update':'replace','result':result}])
         return result
 
+    def _remember_addon_footprint(self, selection, terrain, result):
+        """Persist only geometry the native preview actually returned."""
+        if not isinstance(result, dict) or result.get('status') != 'observed':
+            return
+        preview = result.get('preview')
+        if not isinstance(preview, dict):
+            return
+        main = preview.get('main_footprint')
+        members = selection.get('members') if isinstance(selection, dict) else None
+        member = members[0] if isinstance(members, list) and len(members) == 1 else None
+        if not isinstance(main, dict) or not isinstance(member, dict):
+            return
+        api = getattr(self.runtime, 'api', None)
+        knowledge = getattr(api, '_knowledge', None)
+        remember = getattr(knowledge, 'remember_building_footprint', None)
+        kind_for_token = getattr(knowledge, 'kind_for_token', None)
+        kind = kind_for_token(member.get('type_token')) if callable(kind_for_token) else None
+        if not callable(remember) or kind is None:
+            return
+        addon = preview.get('addon_footprint')
+        addon_geometry = None
+        if isinstance(addon, dict):
+            offset = terrain.get('placement_addon_offset') if isinstance(terrain, dict) else None
+            addon_geometry = {'width_px': addon.get('width'),
+                              'height_px': addon.get('height')}
+            dx = offset.get('x') if isinstance(offset, dict) else None
+            dy = offset.get('y') if isinstance(offset, dict) else None
+            if (type(dx) is not int or type(dy) is not int) and all(
+                    type(main.get(axis)) is int for axis in ('x', 'y')):
+                if all(type(addon.get(axis)) is int for axis in ('x', 'y')):
+                    dx, dy = addon['x'] - main['x'], addon['y'] - main['y']
+            if type(dx) is int and type(dy) is int:
+                addon_geometry['dx_px'] = dx
+                addon_geometry['dy_px'] = dy
+        try:
+            footprint = normalize_building_footprint(
+                main.get('width'), main.get('height'), addon=addon_geometry)
+        except (TypeError, ValueError):
+            return
+        observation = None
+        if (type(preview.get('epoch')) is int and preview['epoch']
+                and type(preview.get('observed_frame')) is int
+                and type(preview.get('observed_tick_ms')) is int):
+            observation = {'observed_tick_ms': preview['observed_tick_ms'],
+                           'observed_frame': preview['observed_frame'],
+                           'observed_epoch': preview['epoch']}
+        name = member.get('name')
+        if not isinstance(name, str) or not name:
+            name = None
+        remember(kind, name, footprint, observation=observation,
+                 notice_run_ref=(getattr(self.runtime, 'run_ref', None)
+                                 if self.outbox is not None else None))
+
     def _automatic_addon_preview(self, selection, view):
         target = self.pending_target
         if self.target_mode != 'placing' or not isinstance(target, dict) or view.get('status') != 'observed':
@@ -785,6 +845,7 @@ class AutomaticInformation:
         if result is None:
             return {'status': 'unavailable', 'placement': 'addon',
                     'reason': 'placement_changed_during_preview', 'command_issued': False}
+        self._remember_addon_footprint(selection, terrain, result)
         return result
 
     def flush_learning(self):
@@ -1576,6 +1637,9 @@ class AutomaticInformation:
         notices=[]
         durable=(self.outbox is not None and callable(getattr(knowledge,'pending_reference_notices',None)))
         if durable:self.outbox.reference_knowledge=knowledge
+        detector_tokens=getattr(knowledge,'detector_tokens',None)
+        known_detectors=(detector_tokens() if applicable and result.get('status')=='observed'
+                         and source in ('observe_view','own_units') and callable(detector_tokens) else ())
         def project(row):
             if not isinstance(row,dict):return row
             facts={key:deepcopy(row[key]) for key in static if key in row}
@@ -1614,6 +1678,13 @@ class AutomaticInformation:
                     # keep its lean wire schema and bind knowledge by knowledge_token.
                     dynamic.pop('type_token')
                 if changed and not durable:notices.append(changed)
+                name=row.get('name')
+                if token in known_detectors and isinstance(name,str) and name:
+                    # Associate proven type knowledge with a publicly observed name;
+                    # leave the visible entity record and owner's facts unchanged.
+                    changed=remember(token,'detector_knowledge',{'detector':True,'name':name},
+                                     name=name,merge_static=True,**notice_args)
+                    if changed and not durable:notices.append(changed)
             return dynamic
         if source=='command_card' and isinstance(learned_group_card,dict):
             # A group card teaches visible labels for its shared type/owner, but
@@ -1726,10 +1797,10 @@ class AutomaticInformation:
         if events is None or outbox is None or not isinstance(run_ref, str):
             return None
         source = 'events:' + run_ref
-        page = self._call(events.read, limit=PAGE_ROWS, cursor=outbox.cursor(source))
+        cursor = outbox.cursor(source)
+        page = self.event_page(self._call(events.read, limit=PAGE_ROWS, cursor=cursor))
         records, advances = [], {}
-        self._record(records, 'events_head', {k: v for k, v in page.items()
-                                              if k not in ('events', 'next_cursor', 'has_more')})
+        self._stage_event_head(records, page, source, cursor)
         new_events = page.get('events') or []
         if new_events:
             self._record(records, 'events', page, append=True)
@@ -1743,6 +1814,94 @@ class AutomaticInformation:
         elif advances:
             outbox.advance(advances)
         return page
+
+    @staticmethod
+    def is_attack_location_alert(event):
+        return (isinstance(event, dict) and event.get('kind') == 'own_under_attack'
+                and event.get('offscreen') is True and event.get('location_alert') is True)
+
+    @staticmethod
+    def event_page(page):
+        """Reproject previously decoded v59 packets while keeping original weapon feedback."""
+        rows = page.get('events')
+        if not isinstance(rows, list):
+            return page
+        kept = []
+        changed = False
+        for row in rows:
+            if (isinstance(row, dict) and row.get('kind') == 'own_under_attack'
+                    and row.get('location_alert') is True and row.get('offscreen') is not True):
+                changed = True
+                if row.get('feedback') == 'visible_weapon_impact':
+                    kept.append({k:v for k,v in row.items()
+                                 if k not in ('location_alert','camera_target','victim_entity_token')})
+            else:
+                kept.append(row)
+        return dict(page, events=kept) if changed else page
+
+    def _stage_event_head(self, records, page, source, cursor):
+        # Old v59 location-only entries can occupy a whole raw page. They own
+        # no model receipt. Consume their raw cursor without waking a role on
+        # a new counter alone. Journal loss/incompleteness remains public.
+        next_cursor = page.get('next_cursor')
+        skipped = not page.get('events') and next_cursor is not None and next_cursor != cursor
+        if skipped:
+            self.outbox.advance({source:next_cursor})
+        head = {k:v for k,v in page.items() if k not in ('events','next_cursor','has_more')}
+        silent = skipped and not head.get('incomplete') and not head.get('lost_events')
+        self._record([] if silent else records, 'events_head', head)
+        return skipped
+
+    # Older type-2 HUD notices have offscreen/minimap_pixel but no per-victim
+    # location marker. They retain their ordinary event and post-action paths.
+    has_attack_location = is_attack_location_alert
+
+    def publish_location_alert_page(self, page, *, drain_backlog=False):
+        """Publish an alert-bearing journal page once, before slower world reads."""
+        def needs_delivery(value):
+            return ((drain_backlog and value.get('has_more') and value.get('events')) or
+                    any(self.has_attack_location(row) for row in value.get('events', ())))
+        if not needs_delivery(page):
+            return False
+        source = 'events:' + self.runtime.run_ref
+        # A foreground action can preempt a scan which staged an older page.
+        # Commit that page before rereading its suffix, preserving append order.
+        if self._scan_advances and source in self._scan_advances:
+            self.flush_partial()
+            page = self.event_page(self._call(self.runtime.events.read, limit=PAGE_ROWS, cursor=self.outbox.cursor(source)))
+            if not needs_delivery(page):
+                return False
+        records = []
+        self._record(records, 'events', page, append=True)
+        self.publish(records, advances={source: page['next_cursor']})
+        if any(row.get('kind') in self.DISCRETE_THREAT_EVENTS for row in page['events'] if isinstance(row, dict)):
+            self._combat_until = max(self._combat_until, time.monotonic() + self.combat_hold_seconds)
+        return True
+
+    def poll_attack_locations(self, can_publish):
+        """Check only the journal header unless its sequence changed."""
+        events = getattr(self.runtime, 'events', None)
+        head = getattr(events, 'head', None)
+        run_ref = getattr(self.runtime, 'run_ref', None)
+        if not callable(head) or not isinstance(run_ref, str) or self.outbox is None:
+            return False
+        sequence = head().get('last_sequence')
+        stamp = (run_ref, events, sequence)
+        if type(sequence) is not int or sequence <= 0 or stamp == self._alert_poll_head or not can_publish():
+            return False
+        cursor = self.outbox.cursor('events:' + run_ref)
+        page = self.event_page(self._call(events.read, limit=PAGE_ROWS, cursor=cursor))
+        if not page.get('events') and page.get('next_cursor') is not None and page['next_cursor'] != cursor:
+            records = []
+            self._stage_event_head(records, page, 'events:' + run_ref, cursor)
+            if records:
+                self.publish(records)
+        # A chronological predecessor page can contain no alerts at all. Hand
+        # it off in order so a later alert is reachable at the next safe poll.
+        published = self.publish_location_alert_page(page, drain_backlog=True)
+        if not page.get('has_more'):
+            self._alert_poll_head = stamp
+        return published
 
     @staticmethod
     def _dynamic_unit(row):
@@ -1779,8 +1938,8 @@ class AutomaticInformation:
     def action_feedback(self, request, result, *, enrich_selection=False):
         """Fresh next-action tickets, plus explicitly dated background state.
 
-        No terrain or static unit properties are expanded. Each read has its
-        own observation time: this is deliberately not an atomic world view.
+        The placement cursor supplies one current viewport grid. Each read
+        has its own observation time.
         """
         self.feedback_revision += 1
         feedback = {'schema':'scapi.action-feedback.v1','non_atomic':True,
@@ -1798,6 +1957,31 @@ class AutomaticInformation:
             feedback.update(status='unavailable',selection=deepcopy(unavailable),command_card=deepcopy(unavailable))
             return feedback
         try:
+            # Only the final pending placement needs a map. A chain that already
+            # submitted its target goes directly to its ordinary action feedback.
+            if (isinstance(request,dict) and self.target_mode == 'placing' and isinstance(self.pending_target, dict)
+                    and ((request.get('op') == 'activate_button' and result.get('status') == 'target_required')
+                         or (request.get('op') in ('camera', 'focus_selected', 'recall_view')
+                             and result.get('status') == 'applied'))):
+                observe_grid = getattr(rt.api, 'placement_grid', None)
+                if callable(observe_grid):
+                    from .stage5 import TargetTicket
+                    from .placement_grid_image import placement_raster
+                    grid = observe_grid(TargetTicket(**self.pending_target))
+                    feedback['placement_grid'] = grid
+                    if grid.get('status') == 'observed':
+                        try:
+                            feedback['placement_grid'] = dict(grid, raster=placement_raster(grid))
+                        except (ValueError, KeyError, TypeError):
+                            # The returned cells still support JSON rendering and target selection.
+                            pass
+                    elif grid.get('status') == 'outcome_unknown':
+                        # The action is known, but another read cannot occupy
+                        # the mailbox while this observation remains unresolved.
+                        rt.failed = True
+                        feedback.update(status='outcome_unknown', selection=deepcopy(unavailable),
+                                        command_card=deepcopy(unavailable))
+                        return feedback
             res_method = getattr(rt.api, 'resources', None)
             if callable(res_method):
                 try:
@@ -1853,6 +2037,7 @@ class AutomaticInformation:
             if card.get('status') == 'observed' and card.get('mode') not in ('placing','targeting'):
                 self.pending_target = self.target_mode = None
                 feedback['target'] = feedback['mode'] = None
+                feedback.pop('placement_grid', None)
         except (TypeError,ValueError,KeyError,AttributeError):
             feedback.update(status='unavailable',reason='feedback_not_available')
             feedback.setdefault('selection',deepcopy(unavailable))
@@ -2027,28 +2212,33 @@ class AutomaticInformation:
         self._record(records, 'session', self._call(api.session))
         yield 'session'
         paced = self.calm_period > 0.0
-        early_events_page = None
-        if paced:
-            source = 'events:' + rt.run_ref
-            early_events_page = self._call(rt.events.read, limit=PAGE_ROWS, cursor=self.outbox.cursor(source))
-            yield 'events'
-            self._record(records, 'events_head', {k: v for k, v in early_events_page.items()
-                                                  if k not in ('events', 'next_cursor', 'has_more')})
-            new_events = early_events_page.get('events') or []
-            if new_events:
-                self._record(records, 'events', early_events_page, append=True)
-                advances[source] = early_events_page['next_cursor']
+        page, new_events, skipped_page = {}, [], False
+        run_ref = getattr(rt, 'run_ref', None)
+        events = getattr(rt, 'events', None)
+        if events is not None and self.outbox is not None and isinstance(run_ref, str):
+            source = 'events:' + run_ref
+            cursor = self.outbox.cursor(source)
+            page = self.event_page(self._call(events.read, limit=PAGE_ROWS, cursor=cursor))
+            skipped_page = self._stage_event_head(records, page, source, cursor)
+            new_events = page.get('events') or []
+            if new_events and not self.publish_location_alert_page(page):
+                self._record(records, 'events', page, append=True)
+                advances[source] = page['next_cursor']
                 if any(isinstance(ev, dict) and ev.get('kind') in self.DISCRETE_THREAT_EVENTS for ev in new_events):
                     self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)
+            yield 'events'
+        if paced:
             if self._has_visible_enemy(self.last_view):
                 self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)
             discrete_wake = (len(records) > before_discrete or bool(new_events)
-                             or bool(early_events_page.get('has_more')))
+                             or (not skipped_page and bool(page.get('has_more'))))
             need_continuous = (force or discrete_wake or now >= self._next_continuous_due
                                or now < self._combat_until or self.last_view is None
                                or self.last_own is None
                                or (callable(getattr(api, 'resource_sites', None)) and self.last_resources is None))
             if not need_continuous:
+                if skipped_page and page.get('has_more'):
+                    self.next_due = now
                 more_local = False
                 if self.name_refresh:
                     more_local = self._drain_name_refresh(api, records, advances) or more_local
@@ -2170,18 +2360,6 @@ class AutomaticInformation:
         if self.name_refresh:
             names_more = self._drain_name_refresh(api, records, advances)
             yield 'remembered_building_kind'
-        if early_events_page is not None:
-            page = early_events_page
-        else:
-            source = 'events:' + rt.run_ref
-            page = self._call(rt.events.read, limit=PAGE_ROWS, cursor=self.outbox.cursor(source))
-            yield 'events'
-            self._record(records, 'events_head', {k: v for k, v in page.items() if k not in ('events', 'next_cursor', 'has_more')})
-            if page.get('events'):
-                self._record(records, 'events', page, append=True)
-                advances[source] = page['next_cursor']
-                if any(isinstance(ev, dict) and ev.get('kind') in self.DISCRETE_THREAT_EVENTS for ev in page['events']):
-                    self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)
         if paced:
             if self._has_visible_enemy(self.last_view):
                 self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)

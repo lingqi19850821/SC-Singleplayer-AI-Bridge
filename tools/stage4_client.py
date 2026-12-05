@@ -19,6 +19,10 @@ panel_armor_bonus panel_max_energy panel_ground_upgrade_id panel_air_upgrade_id 
 class State(BaseState):
     _fields_=[(n,C.c_int32 if n in {'minimap_left','minimap_top'} else C.c_uint32) for n in EXTRA_FIELDS]
 
+class EventAcknowledgerActiveError(RuntimeError):
+    """The capture already has an external acknowledger."""
+
+
 class Client(BaseClient):
     dll_path=Path(__file__).resolve().parents[1]/'build/stage4/scapi_stage4_v10_rescue.dll'
     state_type=State
@@ -26,6 +30,30 @@ class Client(BaseClient):
     protocol_version=10
     operations={**OPS,'move-minimap':9,'observe-selected':10,'learn-details':11,
                 'capture-start':12,'capture-ack':13,'capture-stop':14,'observe-view':15}
+
+    def _open_event_ack_lease(self):
+        events_address = self.peek()['events_address']
+        if not events_address:
+            raise ValueError('event allocation missing')
+        name = (f'Local\\SCAPI.Stage4EventAck.{self.process["pid"]}.'
+                f'{self.process["creation_time_filetime"]}.{events_address}')
+        handle = self.api.k.CreateMutexW(None, False, name)
+        if not handle:
+            raise self.api.failure('CreateMutexW(event ack lease)')
+        wait = self.api.k.WaitForSingleObject(handle, 0)
+        if wait in (0, 0x80):
+            return handle
+        error = (EventAcknowledgerActiveError('event_acknowledger_already_active')
+                 if wait == 0x102 else self.api.failure('WaitForSingleObject(event ack lease)'))
+        self.api.k.CloseHandle(handle)
+        raise error
+
+    def _close_event_ack_lease(self, handle):
+        try:
+            if not self.api.k.ReleaseMutex(handle):
+                raise self.api.failure('ReleaseMutex(event ack lease)')
+        finally:
+            self.api.k.CloseHandle(handle)
 
     def configure_attention(self,*,view_ms,dynamic_ms,detail_ms,contact_ms):
         for value in (view_ms,dynamic_ms,detail_ms,contact_ms):
