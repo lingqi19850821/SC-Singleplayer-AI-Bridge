@@ -1,25 +1,38 @@
-# License and source notices
+# License and Third-Party Notices
 
-The project-authored API code and integration documentation are distributed under GNU AGPL version 3 only; see [LICENSE](LICENSE). Source extraction and the portability edits below were made on 2026-11-16; updated to v55 / ABI 27 on 2026-11-29 and v61 / ABI 27 in this release.
+All original API code, native bridge code, host utilities, and documentation authored in this project are distributed under **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`); see [LICENSE](LICENSE).
+
+This license applies only to the software and documentation in this repository. It grants no rights to the *StarCraft* game, its assets, or its trademarks, which remain the property of Blizzard Entertainment, Inc.
+
+## Summary of Components and Licenses
+
+| Component | Repository Path / Scope | License / Terms | Attribution / Source |
+| --- | --- | --- | --- |
+| Project-authored API, bridge & docs | `scapi/`, `native/`, `tools/`, `docs/` (except third-party items below) | GNU AGPL-3.0-only ([LICENSE](LICENSE)) | SC Singleplayer AI Bridge contributors |
+| BWAPI 4.4.0 reference semantics | Terrain/placement rules and VF4 tile-flag semantics adapted in `native/stage5_terrain.h` | GNU LGPL v3 ([LICENSES/LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)) / GPL v3 ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)) | [BWAPI v4.4.0](https://github.com/bwapi/bwapi/tree/v4.4.0) |
+| Chkdraft terrain label data | `scapi/terrain_labels.json` | MIT ([scapi/terrain_labels.LICENSE.txt](scapi/terrain_labels.LICENSE.txt)) | Copyright (c) 2015-2026 Justin Forsberg |
+| Curated runtime Tips | `scapi/tips_runtime.json` | Project-curated API guidance; game names/concepts remain Blizzard's property | Inspired by original in-game *StarCraft* Tips |
 
 ## BWAPI
 
-BWAPI 4.4.0 is a technical reference for the bridge. The terrain implementation explicitly records adaptation of BWAPI Map/placement semantics and VF4 flag meanings in `native/stage5_terrain.h`. Any copyrightable BWAPI-derived material remains subject to the upstream LGPLv3 terms and attribution.
+BWAPI 4.4.0 served as an upstream technical reference for *StarCraft* terrain, building placement, and VF4 walkability/tile flag meanings, as documented in `native/stage5_terrain.h`. Any copyrightable BWAPI-derived material remains subject to the upstream GNU LGPL v3 terms and attribution requirements:
 
-- Upstream: https://github.com/bwapi/bwapi/tree/v4.4.0
-- Original license: https://github.com/bwapi/bwapi/blob/v4.4.0/LICENSE
-- Included texts: [LGPL v3](LICENSES/LGPL-3.0.txt) and [GPL v3](LICENSES/GPL-3.0.txt).
+- Upstream release: https://github.com/bwapi/bwapi/tree/v4.4.0
+- Upstream license: https://github.com/bwapi/bwapi/blob/v4.4.0/LICENSE
+- Included license texts: [LGPL v3](LICENSES/LGPL-3.0.txt) and [GPL v3](LICENSES/GPL-3.0.txt)
 
-## Chkdraft terrain labels
+## Chkdraft Terrain Labels
 
-`scapi/terrain_labels.json` records the upstream repository, source file and revision. It and the associated terrain labels retain the MIT notice in [scapi/terrain_labels.LICENSE.txt](scapi/terrain_labels.LICENSE.txt), Copyright (c) 2015-2026 Justin Forsberg. Preserve that notice when redistributing this material.
+`scapi/terrain_labels.json` records its upstream repository, source file, and revision metadata. That dataset and its terrain label definitions are distributed under the MIT License in [scapi/terrain_labels.LICENSE.txt](scapi/terrain_labels.LICENSE.txt), Copyright (c) 2015-2026 Justin Forsberg. Preserve that notice when redistributing `scapi/terrain_labels.json` or derived label tables.
 
-## Tips and game data
+## Tips and Game Data
 
-`scapi/tips_runtime.json` contains the existing curated API-oriented Tips and their source identifiers. The original-game inspiration is retained in its source metadata. Blizzard retains its rights to the StarCraft names and game materials.
+`scapi/tips_runtime.json` contains project-curated, API-oriented gameplay Tips and their source identifiers, recording original-game inspiration in source metadata. Blizzard Entertainment retains all rights to *StarCraft* names, terminology, and game materials.
 
-## Standalone extraction changes
+## Standalone Repository Scope and Redistributor Note
 
-The API implementations and native protocol were retained. The package entry point now exposes Stage5; startup context points to the local interface reference. The Windows transport primitives were separated from the research-only probing CLI, and the base transport uses a package import. Native cleanup paths are resolved from this checkout. Episode builds accept an explicit compiler or `SCAPI_TCC`. The native loader requires an exact compiled DLL path and retains its game whitelist, identity checks and unknown-result behavior. `tools/build_native.py` builds the v61 / ABI 27 gas-depletion and next-episode candidate set, or the optional v50 diagnostic, without running either artifact.
+This standalone checkout packages the `Stage5` Python API, the x86 native bridge (`v61 / ABI 27` default, plus optional `v50 / ABI 28` visible-phase diagnostic sources), and offline build, episode-image, event-collection, and native-cleanup utilities. It excludes any compiler binary, game installation, GUI host, or model runtime:
 
-Distributors who bundle a compiler or runtime are responsible for its licensing.
+- `tools/build_native.py` and `tools/native_episode_artifacts.py` compile native artifacts offline using a caller-supplied 32-bit TinyCC (`--tcc` or `SCAPI_TCC`) without launching or attaching to the game.
+- The native loader enforces an exact compiled DLL path and target game allowlist (`D:/Starcraft/starcraft.exe`).
+- Redistributors who bundle a compiler, Python runtime, or host application alongside this repository are responsible for complying with the licenses of those bundled components.

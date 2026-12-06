@@ -1,8 +1,29 @@
-# Python interface reference
+# Python Interface Reference
 
-Source-derived signatures. Inherited methods are listed under their base class.
+Source-derived class, dataclass, and function signatures for **v61 / ABI 27**.
 
-Internal native transport and trusted-host helpers are separate from lawful player-facing observations.
+- **How to read this reference:** Inherited methods are listed under their defining base class—for example, `Stage5` also exposes the public methods documented under [`scapi.stage4.Stage4`](#scapistage4) and [`scapi.actions.Actions`](#scapiactions).
+- **Public vs. host/internal symbols:** Underscore-prefixed helpers (`_...`) and low-level client/probe modules under `tools.*` are internal or trusted-host plumbing, not agent-facing gameplay operations. For architectural context and lifecycle order, read [API.md](API.md) first.
+
+## Quick Jump — Core Entrypoints
+
+| Area | Module Section | Key Symbols |
+| --- | --- | --- |
+| Main game API & placement | [`scapi.stage5`](#scapistage5), [`scapi.stage4`](#scapistage4), [`scapi.actions`](#scapiactions) | `Stage5`, `Stage4`, `Actions`, `SelectionTicket`, `ButtonTicket`, `TargetTicket`, `ProductionTicket`, `CargoTicket` |
+| Public request dispatch | [`scapi.player_runtime`](#scapiplayer_runtime), [`scapi.player_context`](#scapiplayer_context) | `ReadyRuntime`, `startup_context` |
+| Automatic push stream | [`scapi.automatic_information`](#scapiautomatic_information) | `AutomaticInformation`, `DeliveryOutbox` |
+| Events & journals | [`scapi.events`](#scapievents), [`tools.stage4_event_collector`](#toolsstage4_event_collector), [`tools.stage4_event_journal`](#toolsstage4_event_journal) | `EventLog`, `StreamReader`, `Journal` |
+| HUD learning, memory & Tips | [`scapi.panel_knowledge`](#scapipanel_knowledge), [`scapi.terrain_reference`](#scapiterrain_reference), [`scapi.building_memory`](#scapibuilding_memory), [`scapi.tips`](#scapitips) | `PanelKnowledge`, `TerrainReference`, `BuildingMemory`, `TipsRuntime` |
+| Agent experience notebooks | [`scapi.experience`](#scapiexperience), [`tools.role_experience_cli`](#toolsrole_experience_cli) | `ExperienceStore`, `execute_role_experience` |
+| Visual grids & minimap helpers | [`scapi.placement_grid_image`](#scapiplacement_grid_image), [`scapi.minimap_display`](#scapiminimap_display), [`scapi.addon_placement`](#scapiaddon_placement) | `placement_raster`, `read_minimap_display`, `AddonPlacementSearch` |
+| Lifecycle, build & cleanup | [`scapi.lifecycle`](#scapilifecycle), [`tools.build_native`](#toolsbuild_native), [`tools.native_episode_artifacts`](#toolsnative_episode_artifacts), [`tools.session_native_cleanup`](#toolssession_native_cleanup) | `Lifecycle`, `build_episode_candidate`, `NativeCleanupAttempt`, `verify_native_cleanup` |
+
+## All Modules
+
+- **`scapi`:** [`__init__`](#scapiinit) · [`actions`](#scapiactions) · [`addon_placement`](#scapiaddon_placement) · [`automatic_information`](#scapiautomatic_information) · [`automatic_panel`](#scapiautomatic_panel) · [`build_sites`](#scapibuild_sites) · [`building_memory`](#scapibuilding_memory) · [`building_source`](#scapibuilding_source) · [`cursor_recovery`](#scapicursor_recovery) · [`events`](#scapievents) · [`experience`](#scapiexperience) · [`fog_appearance`](#scapifog_appearance) · [`lifecycle`](#scapilifecycle) · [`minimap_display`](#scapiminimap_display) · [`nuclear_observation`](#scapinuclear_observation) · [`observation_budget`](#scapiobservation_budget) · [`panel_card`](#scapipanel_card) · [`panel_knowledge`](#scapipanel_knowledge) · [`panel_rules`](#scapipanel_rules) · [`placement_grid_image`](#scapiplacement_grid_image) · [`player_context`](#scapiplayer_context) · [`player_runtime`](#scapiplayer_runtime) · [`png`](#scapipng) · [`resource_sites`](#scapiresource_sites) · [`resources`](#scapiresources) · [`selection_values`](#scapiselection_values) · [`stage4`](#scapistage4) · [`stage5`](#scapistage5) · [`supply_knowledge`](#scapisupply_knowledge) · [`terrain`](#scapiterrain) · [`terrain_reference`](#scapiterrain_reference) · [`terrain_semantics`](#scapiterrain_semantics) · [`tips`](#scapitips) · [`ui_counters`](#scapiui_counters) · [`view_bookmarks`](#scapiview_bookmarks) · [`visible_phase`](#scapivisible_phase) · [`visible_status`](#scapivisible_status) · [`weapon_names`](#scapiweapon_names) · [`wire_identity`](#scapiwire_identity)
+- **`tools`:** [`__init__`](#toolsinit) · [`build_native`](#toolsbuild_native) · [`native_episode_artifacts`](#toolsnative_episode_artifacts) · [`native_loader_runtime`](#toolsnative_loader_runtime) · [`role_experience_cli`](#toolsrole_experience_cli) · [`session_native_cleanup`](#toolssession_native_cleanup) · [`stage2_readprobe`](#toolsstage2_readprobe) · [`stage3_client`](#toolsstage3_client) · [`stage4_client`](#toolsstage4_client) · [`stage4_event_collector`](#toolsstage4_event_collector) · [`stage4_event_journal`](#toolsstage4_event_journal) · [`stage5_client`](#toolsstage5_client) · [`stage5_visible_phase_client`](#toolsstage5_visible_phase_client)
+
+---
 
 ## scapi.__init__
 
@@ -738,10 +759,7 @@ visible_ammunition(reader, state, *, _budget=None)
 
 Read the count actually drawn in the current single-unit stat panel.
 
-Target-1.05 renderer evidence: ammunition-panel-20261114/native-static.
-Read the visible text rather than reconstructing technology/disable rules
-or racing the unit's newer internal counter against the last UI redraw.
-A missing icon is unknown, never an invented zero or a remembered count.
+Reads only the visible HUD text; if the ammunition icon or label is absent, the value remains unknown rather than defaulting to zero or a remembered count.
 
 ```python
 selected_own_types(reader, state)
@@ -755,9 +773,7 @@ Reads no global unit list and grants no new learned values or skill names.
 visible_work_progress(reader, state)
 ```
 
-Read the actual visible statdata progress control, never a hidden timer.
-
-Native 4A2E30 writes the displayed WORD percentage to control id14 +24.
+Read the displayed progress percentage from the visible stat panel (never a hidden engine timer).
 No remaining time, estimated duration or offscreen progress is inferred.
 
 ### PanelText
@@ -1503,9 +1519,8 @@ observe_view(self, *, unit_budget, terrain_tile_budget=None, text_budget_bytes=6
 
 Return current unit observations together with the viewport grid.
 
-Protocol 17 publishes both buffers in the same native request.
-The default grid budget covers the complete native viewport rather
-than truncating cells. An explicit smaller budget is also accepted.
+Publishes both unit and terrain buffers in the same native request (introduced in protocol 17; current default is protocol 27).
+The default grid budget covers the complete native viewport without truncating cells; an explicit smaller budget is also accepted.
 
 ```python
 resource_sites(self, *, unit_budget, include_selected_amount=False)
@@ -2726,4 +2741,6 @@ arm(self, enabled, interval_ms=None)
 ### State
 
 ### Client
+
+Inherits methods from [`tools.stage5_client.Client`](#toolsstage5_client) using the optional **v50 / ABI 28** visible-phase diagnostic layout.
 
