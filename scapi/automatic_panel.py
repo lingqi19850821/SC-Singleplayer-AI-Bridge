@@ -45,6 +45,7 @@ def decode_completed(raw, *, encoding):
         row=p[index*6:index*6+6]
         if row[0]:profiles[channel]={'format':1,'weapon':row[1],'group':row[2],'base':row[3],'increment':row[4]}
     name=None;names={};evidence={};basic=[];skills=[];production=[];research=[];buildings=[];seen=set()
+    target=None;status_text=None
     end=start+count*TEXT.size
     for index in range(count):
         role,key,enabled,handler,category,cost,label,mapping,offset,length=TEXT.unpack_from(raw,start+index*TEXT.size)
@@ -78,6 +79,14 @@ def decode_completed(raw, *, encoding):
         elif role==3:
             if key>=228:raise RuntimeError('automatic_panel_invalid_building')
             buildings.append({'name':text,'availability':'allowed_in_mission'})
+        elif role==4:
+            if key or not text or not progress_valid or state['panel_type']!=36 or not state['panel_owned']:
+                raise RuntimeError('automatic_panel_invalid_egg_target')
+            target=text
+        elif role==5:
+            if key or not text or not state['panel_owned'] or not state['panel_visual']&0x10000:
+                raise RuntimeError('automatic_panel_invalid_status')
+            status_text=text
         else:raise RuntimeError('automatic_panel_unsupported_text_role')
     if end!=size or name is None:raise RuntimeError('automatic_panel_incomplete_text')
     card={'basic_commands':basic,'skills':skills}
@@ -89,8 +98,11 @@ def decode_completed(raw, *, encoding):
             'card':card if state['panel_owned'] and p[11] else None,
             'card_status':'available' if p[11] else 'unavailable',
             'build_options':buildings if state['panel_owned'] and p[5]==1 else None,
-            'build_options_status':('complete' if p[5]==1 else 'unsupported_loaded_buttonset') if state['panel_owned'] else None,
-            'work_progress':{'percent':percent,'source':'visible_progress_bar'} if progress_valid else None}
+            'build_options_status':('complete' if p[5]==1 else 'unsupported_loaded_buttonset') if state['panel_owned'] and p[5] else None,
+            'hatching_target':target,'status_text':status_text,
+            'work_progress':({'percent':percent,'source':'visible_progress_bar'}
+                             if progress_valid and state['panel_owned'] and
+                             (state['panel_type']!=36 or target) else None)}
 
 
 def drain_completed(api, *, encoding):
@@ -120,9 +132,10 @@ def drain_completed(api, *, encoding):
             completion['card'],completion['profiles'],completion['weapon_names'],
             completion['weapon_evidence'],commit=False,
             incomplete_building=completion['incomplete_building'],
+            status_text=completion['status_text'],
             work_progress=completion['work_progress'])
         knowledge.remember_name(kind,completion['name']);result['panel']['name']=completion['name']
-        if not completion['incomplete_building']:
+        if not completion['incomplete_building'] and not result['panel'].get('temporary_card'):
             observe_capabilities=getattr(knowledge,'observe_unit_capabilities',None)
             if s['panel_owned'] and callable(observe_capabilities):
                 observe_capabilities(kind,name=completion['name'],card=completion['card'],
@@ -137,6 +150,8 @@ def drain_completed(api, *, encoding):
             if completion['build_options_status'] is not None:
                 result['panel']['build_options_status']=completion['build_options_status']
         if completion['work_progress']:result['panel']['work_progress']=completion['work_progress']
+        if completion['hatching_target']:result['panel']['hatching_target']=completion['hatching_target']
+        if completion['status_text']:result['panel']['status_text']=completion['status_text']
         if s['panel_owned']:result['panel']['card_status']=completion['card_status']
         observation={'kind':'selected_panel','status':'observed','observed_tick_ms':completion['tick'],
                      'observed_epoch':s['epoch'],'observation_id':knowledge.token('panel_observation',seq),

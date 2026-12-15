@@ -13,6 +13,9 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from .addon_placement import AddonPlacementSearch
 from .panel_knowledge import normalize_building_footprint
+from .stage4 import SPELL_VISIBLE_STATES
+from .observation_delivery import ObservationDelivery, position_patch
+from .observation_schedule import ObservationSchedule, later_tick
 from .terrain_reference import build_screen_terrain
 
 
@@ -29,7 +32,7 @@ INFORMATION_OPS = frozenset(('observe_view', 'terrain_view', 'own_units',
 PAGE_ROWS = 64
 TEXT_BYTES = 65536
 UNIT_CAPACITY = 1700
-SELECTION_ACTIONS = frozenset(('select_at','select_box','select_same_type','select_group'))
+SELECTION_ACTIONS = frozenset(('select_at','select_box','select_same_type','select_group','activate_button'))
 COMPASS_8 = ('E','SE','S','SW','W','NW','N','NE')
 # Coarse derived-stationary buckets. A stationary unit therefore contributes at
 # most seven sparse row patches over ten minutes, never a patch every scan.
@@ -56,7 +59,7 @@ def _json(value):
 def _stable(value):
     if isinstance(value, dict):
         return {k: _stable(v) for k, v in value.items() if k not in
-                ('observed_tick_ms', 'observed_frame', 'received_monotonic_ns', 'last_seen_tick_ms')}
+                ('observed_tick_ms', 'positions_observed_tick_ms', 'observed_frame', 'received_monotonic_ns', 'last_seen_tick_ms')}
     if isinstance(value, list):
         return [_stable(v) for v in value]
     return value
@@ -340,8 +343,8 @@ class DeliveryOutbox:
             return False
         return True
 
-    def has_pending_non_learning(self):
-        """True when a non-learning batch (startup/tips/world scan) awaits ack."""
+    def has_pending_non_learning(self, *, for_world_scan=False):
+        """Only ordinary sampling can look past movement or journal backpressure."""
         rows = self.db.execute('SELECT message FROM automatic_delivery_v1 '
                                'WHERE profile=? AND processed=0 ORDER BY id',
                                (self.profile,))
@@ -350,9 +353,21 @@ class DeliveryOutbox:
                 message = json.loads(raw)
             except (TypeError, ValueError):
                 return True
-            if not self._is_learning_only_message(message):
-                return True
+            if self._is_learning_only_message(message):
+                continue
+            # Do not let each freshly released pose starve the next full
+            # census. This permits reads only. The delivery gate still sees
+            # the pending pose and holds its next replacement before enqueue.
+            if (for_world_scan and isinstance(message, dict) and message.get('type') == 'information'
+                    and isinstance(message.get('records'),list) and message['records']
+                    and all(isinstance(r,dict) and (r.get('source') in ('events','events_head')
+                            or position_patch(r)) for r in message['records'])):
+                continue
+            return True
         return False
+
+    def has_pending_world_barrier(self):
+        return self.has_pending_non_learning(for_world_scan=True)
 
     def high_water(self):
         return self.db.execute('SELECT coalesce(max(id),0) FROM automatic_delivery_v1 WHERE profile=?',
@@ -434,6 +449,7 @@ class DeliveryOutbox:
 class AutomaticInformation:
     def __init__(self, runtime, outbox, publish):
         self.runtime, self.outbox, self.publish = runtime, outbox, publish
+        self.schedule = self.delivery = None
         self.last = {}
         self.selectors = []
         self.seen_selectors = set()
@@ -468,6 +484,8 @@ class AutomaticInformation:
         self._remembered_buildings_scope = None
         self._building_memory_status_key_value = None
         self.last_own = None
+        self._harvest_seen = None
+        self._harvest_pending = False
         self.last_own_scope = None
         self.last_own_identity = None
         self._own_stationary_track = {}
@@ -510,29 +528,223 @@ class AutomaticInformation:
         value = snapshot['view_wait_ms']
         if type(value) is not int or value <= 0:
             raise ValueError('native automatic observation interval unavailable')
-        self.period = value / 1000
+        period = value / 1000
+        calm = self.calm_period
         if calm_interval_ms is not None:
             if type(calm_interval_ms) is not int or calm_interval_ms < 0:
                 raise ValueError('calm_interval_ms must be a nonnegative integer')
-            self.calm_period = max(self.period, calm_interval_ms / 1000) if calm_interval_ms > 0 else 0.0
-        if isinstance(combat_hold_seconds, bool) or not isinstance(combat_hold_seconds, (int, float)) or combat_hold_seconds < 0:
+            calm = calm_interval_ms / 1000
+        calm = max(period, calm) if calm else 0.0
+        if (isinstance(combat_hold_seconds, bool) or not isinstance(combat_hold_seconds, (int, float))
+                or not math.isfinite(combat_hold_seconds) or combat_hold_seconds < 0):
             raise ValueError('combat_hold_seconds must be a nonnegative number')
-        self.combat_hold_seconds = float(combat_hold_seconds)
         if screen_terrain_same_origin_interval_s is not None:
             if (isinstance(screen_terrain_same_origin_interval_s, bool)
                     or not isinstance(screen_terrain_same_origin_interval_s, (int, float))
+                    or not math.isfinite(screen_terrain_same_origin_interval_s)
                     or screen_terrain_same_origin_interval_s < 0):
                 raise ValueError('screen_terrain_same_origin_interval_s must be a nonnegative number')
-            self.screen_terrain_same_origin_interval_s = float(screen_terrain_same_origin_interval_s)
         if screen_terrain_diff_cells_threshold is not None:
             if (type(screen_terrain_diff_cells_threshold) is not int
                     or screen_terrain_diff_cells_threshold < 0):
                 raise ValueError('screen_terrain_diff_cells_threshold must be a nonnegative integer')
+
+        # Install the complete policy only after validation. Rebase deadlines
+        # on the next poll without replacing the outbox or unsent samples.
+        timing = (period, calm, float(combat_hold_seconds))
+        changed = timing != (self.period, self.calm_period, self.combat_hold_seconds)
+        self.period, self.calm_period, self.combat_hold_seconds = timing
+        if changed:
+            self.next_due = self._next_continuous_due = self._combat_until = 0.0
+        api = getattr(self.runtime, 'api', None)
+        if self.schedule is None and callable(getattr(api, '_observe_units', None)):
+            self.schedule = ObservationSchedule(*timing)
+            self.delivery = ObservationDelivery(self.publish, self.outbox, _view_patch,
+                                                self._view_patch_evidence,
+                                                interval=self.schedule.position_interval, clock=lambda: time.monotonic())
+            self.publish = self.delivery.publish
+        elif changed and self.schedule is not None:
+            self.schedule = ObservationSchedule(*timing)
+            self.delivery.interval = self.schedule.position_interval
+            self.delivery.next_due = 0.0
+        if screen_terrain_same_origin_interval_s is not None:
+            self.screen_terrain_same_origin_interval_s = float(screen_terrain_same_origin_interval_s)
+        if screen_terrain_diff_cells_threshold is not None:
             self.screen_terrain_diff_cells_threshold = screen_terrain_diff_cells_threshold
 
     def mark_action_completed(self):
         """Force fresh continuous state on the next scan after an action/wait."""
         self._next_continuous_due = 0.0
+        if self.schedule is not None:
+            now = time.monotonic()
+            self.schedule.action(now)
+            self._expedite_positions(now)
+            self.next_due = 0.0
+
+    def _expedite_positions(self, now):
+        self.delivery.next_due = min(self.delivery.next_due, now + self.schedule.POSITION)
+
+    def _fast_ticket(self):
+        selection = self.feedback_cache.get('current_selection', {}).get('result', {})
+        ticket = selection.get('selection') if isinstance(selection, dict) else None
+        if isinstance(ticket, dict) and ticket.get('count') and selection.get('owned') is True:
+            return ticket
+        return None
+
+    def dynamic_wait(self, *, blocked):
+        if self.schedule is None or self.runtime.api is None or not self.runtime._ready():
+            return self.period
+        now = time.monotonic()
+        if self._harvest_pending and self.schedule.can_sample:
+            return 0.0
+        wait = self.schedule.wait(now, blocked=blocked, selected=self._fast_ticket() is not None)
+        if not blocked and self.delivery.pending:
+            wait = min(wait, max(0.0, self.delivery.next_due - now))
+        return wait
+
+    def _observe_dynamic_view(self, *, timeout=None, finished=None, tail=False):
+        """One current frame. A bounded action opportunity never resubmits a read."""
+        api = self.runtime.api
+        start = time.perf_counter()
+        now = time.monotonic()
+        self.schedule.view_at = now + self.schedule.view_interval(now)
+        if timeout is None:
+            view = text_read(api._observe_units, unit_budget=UNIT_CAPACITY, encoding='cp1252')
+        else:
+            view = api._observe_units(unit_budget=UNIT_CAPACITY, text_budget_bytes=TEXT_BYTES,
+                                      encoding='cp1252', timeout=timeout)
+        status = view.get('status')
+        if status == 'outcome_unknown':
+            self._enemy_frame.clear()
+            raise RuntimeError('automatic observation outcome unknown; no mailbox retry')
+        tick = view.get('observed_tick_ms')
+        after = status == 'observed' and later_tick(tick, finished)
+        if status == 'larger_text_budget_required':
+            # Retry only a definite budget reply, in the ordinary worker.
+            self.schedule.view_at = 0.0
+            self._enemy_frame.clear()
+        else:
+            records = []
+            self._record(records, 'observe_view', view, units_only=True)
+            if records or self.delivery.pending:
+                self.delivery.publish(records, boundary=tail and after and not self.delivery.blocked())
+        elapsed = time.perf_counter() - start
+        if status == 'observed':
+            self.schedule.measured(elapsed)
+        return {'name':'observe_units', 'status':status, 'observed_tick_ms':tick,
+                'after_action':after, 'elapsed_ms':round(elapsed * 1000, 3)}
+
+    def _harvest_stamp(self, api):
+        read = getattr(getattr(api, '_client', None), 'harvest_revision', None)
+        revision = read() if callable(read) else None
+        if type(revision) is int:
+            return (self.runtime.run_ref, api._epoch, revision)
+        return None
+
+    def _read_roster(self, api):
+        # Capture the hint *before* the census. A transition during or after
+        # the read can then still request a fresh census on the next poll.
+        # Stage5 already records the pre-request revision for selection reuse.
+        # Other adapters still need a separate pre-census sample.
+        has_revision = hasattr(api, '_last_own_harvest_revision')
+        stamp = None if has_revision else self._harvest_stamp(api)
+        own = text_read(api.own_units, unit_budget=UNIT_CAPACITY, encoding='cp1252')
+        if has_revision and type(api._last_own_harvest_revision) is int:
+            stamp = (self.runtime.run_ref, api._epoch, api._last_own_harvest_revision)
+        if own.get('status') == 'observed' and stamp is not None:
+            self._harvest_seen = stamp
+        self._harvest_pending = False
+        return own
+
+    def _refresh_gatherers(self, now):
+        # Publish a real snapshot difference, never predict a debit from the
+        # selected count or requested order. Preserve any earlier scan slice.
+        if self._scan_records:
+            self.flush_partial()
+        start = time.perf_counter()
+        own = self._read_roster(self.runtime.api)
+        records = []
+        self._record(records, 'own_units', own)
+        if records:
+            self.publish(records)
+        self.schedule.selection_at = 0.0
+        self.schedule.hint_at = time.monotonic() + self.schedule.HINT
+        if own.get('status') == 'observed':
+            self.schedule.roster_at = now + max(self.period, 2*self.schedule.POSITION)
+        return {'name':'gatherer_change', 'status':own.get('status'),
+                'elapsed_ms':round((time.perf_counter()-start)*1000,3)}
+
+    def _inspect_hints(self, now):
+        api = self.runtime.api
+        state = api._client.peek()
+        if self.schedule.inspect(state, now):
+            self._expedite_positions(now)
+            self.next_due = self._next_continuous_due = 0.0
+        if state.get('epoch') != api._epoch or not self.schedule.can_sample:
+            self.schedule.can_sample = False
+            self._enemy_frame.clear()
+            self._harvest_pending = False
+        elif self.last_own is not None:
+            stamp = self._harvest_stamp(api)
+            if stamp is not None and stamp != self._harvest_seen:
+                self._harvest_pending = True
+        return state
+
+    def dynamic_step(self, *, blocked, allow_scan=False):
+        """Cooperate with the existing worker. At most one logical read here."""
+        schedule = self.schedule
+        if schedule is None or self.runtime.api is None or not self.runtime._ready():
+            return None
+        if not blocked:
+            self.delivery.flush()
+        now = time.monotonic()
+        if now >= schedule.hint_at:
+            self._inspect_hints(now)
+        if self._harvest_pending and schedule.can_sample:
+            return self._refresh_gatherers(now)
+        ticket = self._fast_ticket()
+        name = schedule.choose(now, selected=ticket is not None, blocked=blocked,
+                               scan_due=(allow_scan or not blocked) and (self.scan_pending or now >= self.next_due))
+        if name is None:
+            return None
+        # A suspended scan may own an older sample or a durable notice. Commit
+        # those first, using its own list and cursors. No tickets are invented.
+        source = 'observe_view' if name == 'observe_units' else name
+        if any(r['source'] in (source, 'knowledge_updates') for r in self._scan_records or ()):
+            self.flush_partial()
+        if name == 'observe_units':
+            return self._observe_dynamic_view()
+        start = time.perf_counter()
+        selected = text_read(self.runtime.api.selected_members_for_ticket, ticket=ticket,
+                             reuse_own_snapshot=True, encoding='cp1252')
+        records = []
+        self._record(records, 'current_selection', selected)
+        if records:
+            self.publish(records)
+        return {'name':'selected_values','elapsed_ms':round((time.perf_counter()-start)*1000,3)}
+
+    def action_observation(self, request_id, remaining, *, tail):
+        """Use the one mailbox, without probing a card or changing a ticket."""
+        schedule = self.schedule
+        api = self.runtime.api
+        if schedule is None or api is None or remaining <= 0.020:
+            return None
+        if not tail and not schedule.fits(remaining):
+            return None
+        marker = getattr(api._client, '_completed_action', None)
+        if not marker or request_id is None or marker[:2] != (request_id, api._epoch):
+            return None
+        state = self._inspect_hints(time.monotonic())
+        if not schedule.can_sample or marker[2] != state.get('action_count'):
+            return None
+        if self._scan_records:
+            # Foreground code flushes the generator before the first action.
+            return None
+        read = self._observe_dynamic_view(timeout=remaining-0.020, finished=marker[3], tail=tail)
+        read.update(finished_tick_ms=marker[3], phase='tail' if tail else 'interval')
+        if tail and not read['after_action']:
+            schedule.view_at = 0.0
+        return read
 
     @staticmethod
     def _has_visible_enemy(view):
@@ -635,7 +847,7 @@ class AutomaticInformation:
             # Only this frame's derivation may publish motion. A stationary
             # row or a non-enemy row therefore never carries a stale vector.
             row.pop('motion', None)
-            if row.get('relation') != 'enemy':
+            if row.get('relation') != 'enemy' or row.get('position_basis') not in (None, 'unit_center'):
                 continue
             token = row.get('entity_token')
             position = row.get('position')
@@ -645,15 +857,17 @@ class AutomaticInformation:
                     or type(position.get('y')) is not int):
                 continue
             x, y = position['x'], position['y']
+            identity = tuple(row.get(field) for field in
+                             ('type_token','appearance_token','owner_token','player_slot','movement_domain','bounds_px'))
             prior = previous.get(token)
-            if prior is not None:
-                px, py, prior_tick = prior
-                dt_ms = tick - prior_tick
+            if prior is not None and prior[3] == identity:
+                px, py, prior_tick, _ = prior
+                dt_ms = (tick - prior_tick) & 0xffffffff
                 dx, dy = x - px, y - py
-                if dt_ms > 0 and (dx or dy):
+                if later_tick(tick, prior_tick) and (dx or dy):
                     row['motion'] = {'dx':dx, 'dy':dy, 'dt_ms':dt_ms,
                                      'dir':self._compass(dx, dy)}
-            current[token] = (x, y, tick)
+            current[token] = (x, y, tick, identity)
         self._enemy_frame = current
         return view
 
@@ -1062,7 +1276,7 @@ class AutomaticInformation:
                 self.last_creep_sig=creep_sig
                 self.last_creep_tick_ms=tick
 
-    def _record(self, records, source, result, *, append=False, key=None, update=None):
+    def _record(self, records, source, result, *, append=False, key=None, update=None, units_only=False):
         if result.get('status') == 'outcome_unknown':
             raise RuntimeError('automatic observation outcome unknown; no mailbox retry')
         if source == 'building_memory_status' and isinstance(result, dict):
@@ -1072,6 +1286,9 @@ class AutomaticInformation:
             self._building_memory_status_key_value = status_key
         if source=='observe_view' and not append:
             result=self._attach_enemy_motion(result)
+        if source=='minimap_geometry':
+            from .player_slots import project_player_color_legend
+            result=project_player_color_legend(result)
         if source=='resource_sites':
             self._record_resource_sites(records,result)
             return
@@ -1099,7 +1316,7 @@ class AutomaticInformation:
             api=getattr(self.runtime,'api',None)
             store=getattr(getattr(api,'_knowledge',None),'terrain_reference',None)
             terrain=clean.get('terrain')
-            if store is not None and clean.get('status')=='observed' and isinstance(terrain,dict):
+            if not units_only and store is not None and clean.get('status')=='observed' and isinstance(terrain,dict):
                 session={'pid':getattr(api,'_pid',None),'process_creation':getattr(api,'_creation',None),
                          'epoch':getattr(api,'_epoch',None)}
                 notice=store.observe(terrain,observed_session=session,expected_session=session)
@@ -1113,6 +1330,13 @@ class AutomaticInformation:
                            getattr(api,'_creation',None),getattr(api,'_epoch',None))
                     self._record_screen_terrain(records,terrain,store,scope)
             clean=project_automatic_view(clean)
+            if units_only and isinstance(clean.get('terrain'),dict):
+                # Grid observations retain their own time. Never refresh an
+                # old placement overlay or write an empty grid into knowledge.
+                previous=(self.last_view or {}).get('terrain')
+                if (isinstance(previous,dict) and 'placement_power_observation' not in previous
+                        and _stable(previous)==_stable(clean['terrain'])):
+                    clean['terrain']=deepcopy(previous)
         if source=='observe_view' and not append:
             self._project_own_stationary('observe_view',clean)
         if source=='own_units' and not append:
@@ -1151,6 +1375,8 @@ class AutomaticInformation:
                 # time across this gap.
                 self._own_stationary_last_tick_ms=None
                 history=deepcopy(self.last_view)
+                for transient in ('visible_effects','interceptors'):
+                    history.pop(transient,None)
                 for name in self.last_view_availability_keys:
                     history.pop(name,None)
                 # A retained historical observation is not two consecutive live
@@ -1158,7 +1384,12 @@ class AutomaticInformation:
                 rows=history.get('units')
                 for row in (rows.values() if isinstance(rows,dict) else
                             rows if isinstance(rows,list) else ()):
-                    if isinstance(row,dict):row.pop('motion',None)
+                    if isinstance(row,dict):
+                        for transient in ('motion','repairing','constructing','larva_count'):
+                            row.pop(transient,None)
+                        states=row.get('visible_states')
+                        if isinstance(states,list):
+                            row['visible_states']=[state for state in states if state not in SPELL_VISIBLE_STATES and state not in ('cloaked','burrowed')]
                 # These clocks and payload fields describe the old observation,
                 # never the time/status of this unsuccessful read.
                 observation_fields={'units','terrain','observed_tick_ms','observed_frame','received_monotonic_ns','last_seen_tick_ms'}
@@ -1168,7 +1399,8 @@ class AutomaticInformation:
                 history['temporal']='last_observed_not_current'
                 clean=history
             published=False
-            if self.last_view is None or self.last_view_scope != scope:
+            if (self.last_view is None or self.last_view_scope != scope
+                    or (self.delivery is not None and source in self.delivery.needs_snapshot)):
                 records.append({'source': source, 'update': 'replace', 'result': clean})
                 published=True
             else:
@@ -1184,11 +1416,21 @@ class AutomaticInformation:
                 self.last_view_availability_keys=availability_keys
                 self.last_view_identity=identity if clean.get('status')=='observed' else (
                     self.last_view_identity if clean.get('temporal')=='last_observed_not_current' else None)
-                self._view_patch_evidence(records[-1],clean)
+                if self.delivery is None:
+                    self._view_patch_evidence(records[-1],clean)
+                elif clean.get('status')=='observed':
+                    change=records[-1]['result']
+                    if records[-1]['update']=='replace' or any(
+                            key.startswith('/units/') and key.count('/')==2
+                            for group in ('set','remove') for key in change.get(group,())):
+                        now=time.monotonic()
+                        self.schedule.wake(now)
+                        self._expedite_positions(now)
         else:
             stamp = _json(_stable(clean))
             stamp_key = source if key is None else key
-            if append or self.last.get(stamp_key) != stamp:
+            if (append or self.last.get(stamp_key) != stamp
+                    or (self.delivery is not None and source in self.delivery.needs_snapshot)):
                 records.append({'source': source, 'update': update or ('append' if append else 'replace'), 'result': clean})
                 if completion is not None:
                     records[-1]['_completed_panel'] = {'signature':completion,'knowledge_changed':knowledge_changed}
@@ -1444,7 +1686,8 @@ class AutomaticInformation:
                 continue
             token = row.get('entity_token')
             position = row.get('position')
-            if (not isinstance(token, str) or not token
+            if (row.get('position_basis') in ('gathering_site','construction_site') or row.get('repairing')
+                    or not isinstance(token, str) or not token
                     or not isinstance(position, dict)
                     or type(position.get('x')) is not int
                     or type(position.get('y')) is not int):
@@ -1492,7 +1735,8 @@ class AutomaticInformation:
         for row in self._stationary_rows(snapshot):
             if not isinstance(row, dict):
                 continue
-            if source == 'observe_view' and row.get('relation') != 'own':
+            if (row.get('position_basis') in ('gathering_site','construction_site') or row.get('repairing')
+                    or (source == 'observe_view' and row.get('relation') != 'own')):
                 row.pop('stationary_s', None)
                 continue
             token = row.get('entity_token')
@@ -1559,7 +1803,8 @@ class AutomaticInformation:
             snapshot['temporal']='last_observed_not_current'
         _json(snapshot)
         self._cache_feedback('own_units',snapshot)
-        if self.last_own is None or self.last_own_scope!=scope:
+        if (self.last_own is None or self.last_own_scope!=scope
+                or (self.delivery is not None and 'own_units' in self.delivery.needs_snapshot)):
             record={'source':'own_units','update':'replace','result':snapshot}
         elif _json(_stable(self.last_own))!=_json(_stable(snapshot)):
             record={'source':'own_units','update':'patch','result':_view_patch(self.last_own,snapshot),
@@ -1643,6 +1888,10 @@ class AutomaticInformation:
         def project(row):
             if not isinstance(row,dict):return row
             facts={key:deepcopy(row[key]) for key in static if key in row}
+            if row.get('temporary_card') is True:
+                for key in ('basic_commands','skills','production_options','research_options',
+                            'build_options','build_options_status'):
+                    facts.pop(key,None)
             if row.get('detector') is not True or source!='selected_panel':
                 # Static detector knowledge is only ever a positive single-panel
                 # observation; unknown stays omitted and roster/view rows never
@@ -1730,6 +1979,8 @@ class AutomaticInformation:
             self._scan_iterator = None
         for _ in self._scan(force=force):
             pass
+        if self.delivery is not None:
+            self.delivery.flush(boundary=force)
 
     def flush_partial(self, *, before_action=False):
         """Publish earlier slices before a foreground action changes tickets.
@@ -1738,6 +1989,8 @@ class AutomaticInformation:
         Source cursors only advance with this durable information handoff.
         """
         records,advances=self._scan_records,self._scan_advances
+        if before_action and self.delivery is not None and self.delivery.before_action():
+            self.last.pop('current_selection', None)
         if before_action and records:
             # Foreground feedback replaces these volatile permission snapshots.
             # Never enqueue an older "current" ticket behind that feedback.
@@ -1889,6 +2142,17 @@ class AutomaticInformation:
         stamp = (run_ref, events, sequence)
         if type(sequence) is not int or sequence <= 0 or stamp == self._alert_poll_head or not can_publish():
             return False
+        if self.schedule is not None:
+            if self._scan_advances and 'events:' + run_ref in self._scan_advances:
+                self.flush_partial()
+            page = self.pump_events_only()
+            if page and page.get('events'):
+                now=time.monotonic()
+                self.schedule.wake(now)
+                self._expedite_positions(now)
+            if page and not page.get('has_more'):
+                self._alert_poll_head = stamp
+            return bool(page and page.get('events'))
         cursor = self.outbox.cursor('events:' + run_ref)
         page = self.event_page(self._call(events.read, limit=PAGE_ROWS, cursor=cursor))
         if not page.get('events') and page.get('next_cursor') is not None and page['next_cursor'] != cursor:
@@ -1906,6 +2170,8 @@ class AutomaticInformation:
     @staticmethod
     def _dynamic_unit(row):
         fields = ('appearance_token','type_token','owner_token','name','relation','rescuable','position',
+                  'position_basis','bounds_px','gathering','gatherers','constructing','builder',
+                  'construction_target','repairing','larva_count','hatching_target','temporary_card',
                   'hp','shields','energy','armor_upgrade','ground_attack_upgrade','air_attack_upgrade',
                   'work','work_progress')
         result = {key:deepcopy(row[key]) for key in fields if key in row}
@@ -2226,14 +2492,19 @@ class AutomaticInformation:
                 advances[source] = page['next_cursor']
                 if any(isinstance(ev, dict) and ev.get('kind') in self.DISCRETE_THREAT_EVENTS for ev in new_events):
                     self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)
+            if self.schedule is not None and new_events:
+                self.schedule.wake(now)
+                self._expedite_positions(now)
+                self.flush_partial()
             yield 'events'
         if paced:
-            if self._has_visible_enemy(self.last_view):
+            if self.schedule is None and self._has_visible_enemy(self.last_view):
                 self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)
+            active = now < (self.schedule.active_until if self.schedule else self._combat_until)
             discrete_wake = (len(records) > before_discrete or bool(new_events)
                              or (not skipped_page and bool(page.get('has_more'))))
             need_continuous = (force or discrete_wake or now >= self._next_continuous_due
-                               or now < self._combat_until or self.last_view is None
+                               or active or self.last_view is None
                                or self.last_own is None
                                or (callable(getattr(api, 'resource_sites', None)) and self.last_resources is None))
             if not need_continuous:
@@ -2255,29 +2526,40 @@ class AutomaticInformation:
                     self.outbox.advance(advances)
                 self._scan_records = self._scan_advances = None
                 return
-        self._record(records, 'minimap_geometry', self._call(api.minimap_geometry))
-        yield 'minimap_geometry'
-        self._record(records, 'resources', self._call(api.resources))
-        yield 'resources'
-        counters=getattr(api,'ui_counters',None)
-        if callable(counters):
-            self._record(records,'ui_counters',text_read(counters,encoding='cp1252'))
-            yield 'ui_counters'
-        resource_sites=getattr(api,'resource_sites',None)
-        if callable(resource_sites):
-            self._record(records,'resource_sites',self._call(resource_sites,
-                unit_budget=UNIT_CAPACITY,include_selected_amount=False))
-            yield 'resource_sites'
-        own_units = text_read(api.own_units, unit_budget=UNIT_CAPACITY, encoding='cp1252')
-        self._record(records, 'own_units', own_units)
-        self._record_learned_capabilities(records, api)
-        yield 'own_units'
+        static, resources_due, roster_due = ((True, True, True) if self.schedule is None
+            else self.schedule.plan(time.monotonic(), force=force))
+        if static:
+            self._record(records, 'minimap_geometry', self._call(api.minimap_geometry))
+            yield 'minimap_geometry'
+        if resources_due:
+            self._record(records, 'resources', self._call(api.resources))
+            yield 'resources'
+        if static:
+            counters=getattr(api,'ui_counters',None)
+            if callable(counters):
+                self._record(records,'ui_counters',text_read(counters,encoding='cp1252'))
+                yield 'ui_counters'
+            resource_sites=getattr(api,'resource_sites',None)
+            if callable(resource_sites):
+                self._record(records,'resource_sites',self._call(resource_sites,
+                    unit_budget=UNIT_CAPACITY,include_selected_amount=False))
+                yield 'resource_sites'
+        own_units = None
+        if roster_due:
+            own_units = self._read_roster(api)
+            self._record(records, 'own_units', own_units)
+            self._record_learned_capabilities(records, api)
+            yield 'own_units'
         selection_args = {'encoding':'cp1252'}
-        if (isinstance(own_units, dict) and own_units.get('status') == 'observed'
+        if ((not roster_due or (isinstance(own_units, dict) and own_units.get('status') == 'observed'))
                 and self._accepts_keyword(api.current_selection, 'reuse_own_snapshot')):
             selection_args['reuse_own_snapshot'] = True
         selection = text_read(api.current_selection, **selection_args)
         self._record(records, 'current_selection', selection)
+        if self.schedule is not None:
+            self.schedule.selection_at = time.monotonic() + self.schedule.POSITION
+            if not force:
+                self.flush_partial()
         yield 'current_selection'
         selection_current = True
         peek = getattr(getattr(api,'_client',None),'peek',None)
@@ -2328,9 +2610,15 @@ class AutomaticInformation:
             self._record(records, 'selected_panel', {'status': 'unavailable', 'reason': 'no_selection'})
             self._record(records, 'command_card', {'status': 'unavailable', 'reason': 'no_selection'})
             self._record(records, 'build_sites', {'status': 'unavailable', 'reason': 'no_selection'})
-        view = text_read(api.observe_view, unit_budget=UNIT_CAPACITY, encoding='cp1252')
-        self._record(records, 'observe_view', view)
-        yield 'observe_view'
+        if static or placement_sites is not None or self.last_view is None:
+            view = text_read(api.observe_view, unit_budget=UNIT_CAPACITY, encoding='cp1252')
+            self._record(records, 'observe_view', view)
+            if self.schedule is not None:
+                view_time=time.monotonic()
+                self.schedule.view_at = view_time + self.schedule.view_interval(view_time)
+                if not force:
+                    self.flush_partial()
+            yield 'observe_view'
         if placement_sites is not None:
             addon_sites = yield from self._automatic_addon_preview(selection, view)
             self._record(records, 'build_sites', addon_sites if addon_sites is not None else placement_sites)
@@ -2361,9 +2649,10 @@ class AutomaticInformation:
             names_more = self._drain_name_refresh(api, records, advances)
             yield 'remembered_building_kind'
         if paced:
-            if self._has_visible_enemy(self.last_view):
+            if self.schedule is None and self._has_visible_enemy(self.last_view):
                 self._combat_until = max(self._combat_until, now + self.combat_hold_seconds)
-            self._next_continuous_due = now + (self.period if now < self._combat_until else self.calm_period)
+            active = now < (self.schedule.active_until if self.schedule else self._combat_until)
+            self._next_continuous_due = now + (self.period if active else self.calm_period)
         views = text_read(api.list_views)
         self._record(records, 'list_views', views)
         yield 'list_views'

@@ -5,6 +5,7 @@ from .nuclear_observation import nuclear_event
 ATTACK_LOCATION = 20
 LOCATED_WEAPON = 21
 VESPENE_GEYSER_DEPLETED = 22
+VISIBLE_DEATH = 23
 
 class EventLog:
     def __init__(self,path,run_id,*,encoding,weapon_knowledge=None):
@@ -59,6 +60,30 @@ class EventLog:
             row['victim_entity_token']=self._weapon_knowledge.token('entity',f'lifetime:{identity}')
         return row
 
+    def _visible_death(self,e):
+        # Same scope, name rules and lifetime tokens as Stage4.observe_view.
+        # The four-byte body is private binary data, never display text.
+        if len(e.text)!=4 or not 0<e.color<=0x07ffffff:
+            raise ValueError('invalid visible death identity')
+        visual=int.from_bytes(e.text[:2],'little')
+        kind,flags=e.text[2:]
+        if (kind>=228 or flags&~3 or
+                (kind==35 and ((e.x,e.y)!=(-1,-1) or flags&2)) or
+                (kind!=35 and not (0<=e.x<8192 and 0<=e.y<8192))):
+            raise ValueError('invalid visible death observation')
+        row={'kind':'visible_death','relation':'enemy' if flags&1 else 'own',
+             'category':'building' if flags&2 else 'unit','appearance_token':f'sprite:{visual}'}
+        if kind!=35:
+            row['position']={'x':e.x,'y':e.y}
+            row['position_basis']='observed_visible_point'
+        knowledge=self._weapon_knowledge
+        if knowledge is not None:
+            row['entity_token']=knowledge.token('entity',f'lifetime:{e.color}')
+            row['type_token']=knowledge.token('type',kind)
+            name=knowledge.name(kind)
+            if name is not None:row['name']=name
+        return row
+
     def read(self,*,limit,cursor=None):
         page=self._journal.read_events(self._run,limit=limit,cursor=cursor)
         events=[]
@@ -72,6 +97,8 @@ class EventLog:
                 # but no unseen attacker, weapon, HP or world position is added.
                 row.update(kind='own_under_attack',offscreen=True,
                            minimap_pixel={'x':e.x,'y':e.y})
+            elif e.type==VISIBLE_DEATH:
+                row.update(self._visible_death(e))
             elif e.type==9:
                 # Only the native onscreen-own-victim gate may produce this
                 # kind. Never interpret a legacy generic alert's payload as

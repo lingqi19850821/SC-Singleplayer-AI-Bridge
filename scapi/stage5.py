@@ -10,6 +10,9 @@ import struct
 import time
 from .actions import SelectionTicket,action_result as _action_result
 from .stage4 import Stage4,LARVA_TYPE,_needs_learning
+from .unit_bounds import UnitBounds
+from .harvesting import WORKERS, HarvestChanged, read_assignments, attach_own_assignments
+from .larva import BroodChanged, attach_broods, read_broods, select_larva
 from .panel_card import (PanelText,TextBudgetRequired,BASIC_ACTIONS,
                          read_button_cost,read_button_disabled_text)
 from tools.stage5_client import Client,State
@@ -78,7 +81,7 @@ S5_OWN_INCOMPLETE=8
 S5_OWN_HIDDEN_HEALTH=16
 S5_OWN_LOADED=32
 S5_OWN_CARRYING_FOREIGN_ITEM=0x80000000
-S5_WORKER_TYPES=frozenset((7,41,64))
+S5_WORKER_TYPES=WORKERS
 S5_MISSION_ITEM_TYPES=frozenset((128,129,215,216,217,218,219))
 
 def _selection(ticket):
@@ -93,6 +96,7 @@ def action_result(reply):
 
 class Stage5(Stage4):
     client_factory=Client
+    _last_own_harvest_revision=None
 
     def _request(self,op,x,y,epoch,selection=None,**kwargs):
         # Stage4 drains any completed automatic panel and resubmits this
@@ -212,6 +216,14 @@ class Stage5(Stage4):
         The default grid budget covers the complete native viewport rather
         than truncating cells. An explicit smaller budget is also accepted.
         """
+        return self._read_viewport(unit_budget, terrain_tile_budget, text_budget_bytes, encoding)
+
+    def _observe_units(self, *, unit_budget, text_budget_bytes=65536, encoding='cp1252', timeout=None):
+        """Host only. Same native observation and visibility checks, no grid expansion."""
+        return self._read_viewport(unit_budget, None, text_budget_bytes, encoding, units_only=True, timeout=timeout)
+
+    def _read_viewport(self, unit_budget, terrain_tile_budget, text_budget_bytes, encoding, *,
+                       units_only=False, timeout=None, for_click=False):
         if getattr(self._client,'protocol_version',16)<17:
             return super().observe_view(unit_budget=unit_budget,text_budget_bytes=text_budget_bytes,encoding=encoding)
         if type(unit_budget) is not int or unit_budget<1:
@@ -225,17 +237,25 @@ class Stage5(Stage4):
             terrain_tile_budget=((width+31)//32+1)*((height+31)//32+1)
         if type(terrain_tile_budget) is not int or terrain_tile_budget<1:
             raise ValueError('positive terrain_tile_budget required')
-        self._requested_terrain_budget=terrain_tile_budget
-        try:result=super().observe_view(unit_budget=unit_budget,text_budget_bytes=text_budget_bytes,encoding=encoding)
-        finally:self.__dict__.pop('_requested_terrain_budget',None)
+        broods={}
+        def attachment(reply):
+            extra=self._view_attachment(reply, terrain_tile_budget, units_only=units_only)
+            if not for_click and extra.get('status')=='observed':
+                try:broods.update(read_broods(self._client,reply['developer_after']))
+                except BroodChanged:return {'status':'rejected','reason':'observation_changed_during_read'}
+            return extra
+        result=self._read_view(unit_budget, text_budget_bytes, encoding, attachment, timeout, for_click=for_click)
         if result.get('status')!='observed':return result
         after=self._client.peek()
         if (before['epoch']!=self._epoch or
             any(after[k]!=before[k] for k in ('epoch','camera_x','camera_y','tile_pointer'))):
             return {'status':'rejected','reason':'observation_changed_during_read'}
+        try:attach_broods(self._knowledge,result['units'],broods)
+        except BroodChanged:return {'status':'rejected','reason':'observation_changed_during_read'}
         for unit in result['units']:
             p=unit.get('position')
-            if p is not None:unit['tile_position']={'x':p['x']//32,'y':p['y']//32}
+            if p is not None and not unit.get('gathering') and unit.get('position_basis')!='construction_site':
+                unit['tile_position']={'x':p['x']//32,'y':p['y']//32}
         return result
 
     def resource_sites(self,*,unit_budget,include_selected_amount=False):
@@ -261,12 +281,11 @@ class Stage5(Stage4):
                 continue
             return result
 
-    def _view_attachment(self,reply):
+    def _view_attachment(self,reply,budget=None,*,units_only=False):
         if getattr(self._client,'protocol_version',16)<17:
             return {'status':'observed'}
         from .terrain import terrain_from_reply
-        budget=self._requested_terrain_budget
-        terrain=terrain_from_reply(self,reply,tile_budget=budget)
+        terrain=terrain_from_reply(self,reply,tile_budget=budget,metadata_only=units_only)
         if terrain.get('status')!='observed':return terrain
         if terrain['observed_frame']!=reply['developer_after']['raw_counter']:
             return {'status':'rejected','reason':'observation_changed_during_read'}
@@ -275,14 +294,19 @@ class Stage5(Stage4):
     def own_units(self,*,unit_budget,text_budget_bytes,encoding):
         """Current own entities and positions, independent of the camera.
 
-        One row per entity; no regional grouping, estimates or detailed stats.
+        One row per entity. Receiving bases count workers by observed return target.
         Text budget counts UTF-8 label bytes in all returned rows. Unsupported
         containment positions are explicit nulls, never old coordinates.
         Larva locations are omitted while their entities/names remain present.
+        Own gathering rows mark the resource site, never a worker click point.
         """
         if type(unit_budget) is not int or unit_budget<1:raise ValueError('positive unit_budget required')
         if type(text_budget_bytes) is not int or text_budget_bytes<1 or not isinstance(encoding,str) or not encoding:
             raise ValueError('explicit positive text budget and encoding required')
+        # Sample before the census. A transition during the read must
+        # invalidate reuse even if it happened before Python decoded the rows.
+        read_revision=getattr(self._client,'harvest_revision',None)
+        revision=read_revision() if callable(read_revision) else None
         r=self._request('own-overview',0,0,self._epoch)
         if not r:return {'status':'outcome_unknown','automatic_retry':False}
         if r['result']!='ok':return action_result(r)
@@ -294,19 +318,28 @@ class Stage5(Stage4):
             s['serial']!=r['serial'] or s['completed_serial']!=r['serial']):return changed
         count=s['own_count']
         if not 0<=count<=1700:raise RuntimeError('invalid own entity count')
-        if count>unit_budget:return {'status':'larger_observation_budget_required','required_units':count}
         # Protocol 17 appends work names. Production is published only by
         # the current command card; old overview queue fields stay private.
         work_schema=self._client.protocol_version>=17
         lifetime_schema=self._client.protocol_version>=25
         stride=68 if lifetime_schema else 64 if work_schema else 28
         raw=self._client.reader.read(s['own_address'],count*stride) if count else b''
+        # Older DLLs can include hangar and deployed Interceptors. Even a
+        # budget response must not disclose their roster count.
+        if count>unit_budget:
+            public_count=sum(struct.unpack_from('<I',raw,i*stride+4)[0]!=73 for i in range(count))
+            if public_count>unit_budget:
+                return {'status':'larger_observation_budget_required','required_units':public_count}
         # Source C strings require one terminator per distinct type; those
         # terminators are not part of the published UTF-8 text budget.
         text=PanelText(self._client.reader,text_budget_bytes+min(count*(8 if work_schema else 1),333 if work_schema else 228),encoding)
         supply=getattr(self,'_supply',None)
         supply_snapshot=supply.snapshot() if supply is not None else None
         names={};labels={};rows=[];by_identity={};by_command_identity={};types_by_command_identity={};seen=set();required=0
+        bounds=UnitBounds(self._client,s)
+        try:assignments=read_assignments(self._client,s,count,38)
+        except HarvestChanged:return changed
+        assignment_types={}
         mission_item_carriers=[]
         foreign_item_workers=[]
         eligibility={}
@@ -315,7 +348,8 @@ class Stage5(Stage4):
             if address not in labels:labels[address]=text.string(address)
             return labels[address]
         try:
-            for record in struct.iter_unpack('<IIii13I' if lifetime_schema else '<IIii12I' if work_schema else '<IIiiIII',raw):
+            records=struct.iter_unpack('<IIii13I' if lifetime_schema else '<IIii12I' if work_schema else '<IIiiIII',raw)
+            for native_index,record in enumerate(records):
                 identity,kind,x,y,flags,address,carrier=record[:7]
                 if not identity or identity in seen or kind>=228 or flags&~63 or not address:
                     raise RuntimeError('invalid own entity record')
@@ -323,6 +357,8 @@ class Stage5(Stage4):
                     raise RuntimeError('invalid own entity record')
                 if lifetime_schema and identity>0x07ffffff:raise RuntimeError('invalid own observation identity')
                 seen.add(identity)
+                if kind==73:continue
+                if assignments and identity in assignments:assignment_types[identity]=kind
                 if flags&2 and not (0<=x<s['width_tiles']*32 and 0<=y<s['height_tiles']*32):
                     raise RuntimeError('invalid own position')
                 if kind not in names:names[kind]=label(address)
@@ -331,19 +367,23 @@ class Stage5(Stage4):
                 # the finite native command identity remains private below.
                 row={'entity_token':self._knowledge.token('entity',f'lifetime:{identity}' if lifetime_schema else identity),
                      'type_token':self._knowledge.token('type',kind),
+                     'bounds_px':bounds.for_kind(kind),
                      'name':name}
                 # The native row names the immediate worker even if a transport
                 # supplies its position. Resolve only within this same snapshot.
                 if lifetime_schema and carrier and flags&S5_OWN_LOADED and kind in S5_MISSION_ITEM_TYPES:
                     mission_item_carriers.append((row,carrier))
                 elif lifetime_schema and kind in S5_WORKER_TYPES and carrier&S5_OWN_CARRYING_FOREIGN_ITEM:
-                    foreign_item_workers.append((len(rows),row))
+                    foreign_item_workers.append((native_index,row))
                 # Private eligibility is derived only from this lawful row: a
                 # mobile, positioned unit outside a building/carrier/hangar.
                 eligibility[row['entity_token']]=(
                     kind!=LARVA_TYPE and bool(flags&S5_OWN_POSITION)
                     and not (flags&(S5_OWN_BUILDING|S5_OWN_CARRIER_POSITION|S5_OWN_LOADED)))
-                if kind!=LARVA_TYPE:row['position']={'x':x,'y':y} if flags&2 else None
+                if kind!=LARVA_TYPE:
+                    row['position']={'x':x,'y':y} if flags&S5_OWN_POSITION else None
+                    if row['position'] is not None and flags&(S5_OWN_CARRIER_POSITION|S5_OWN_LOADED):
+                        row['position_basis']='carrier'
                 if work_schema:
                     valid,queued,*work_names=record[7:16]
                     if valid not in (0,1) or queued>5 or (valid and not flags&1):
@@ -392,6 +432,8 @@ class Stage5(Stage4):
             after['state']!=3 or after['own_serial']&1):return changed
         if required>text_budget_bytes:
             return {'status':'larger_text_budget_required','required_bytes':required}
+        try:unassigned=attach_own_assignments(assignments,by_identity,assignment_types,eligibility)
+        except HarvestChanged:return changed
         for item,carrier in mission_item_carriers:
             if types_by_command_identity.get(carrier) in S5_WORKER_TYPES:
                 item['carried_by']=by_command_identity[carrier]['entity_token']
@@ -401,7 +443,10 @@ class Stage5(Stage4):
         self._last_own_by_command_identity=by_command_identity
         self._last_own_types_by_command_identity=types_by_command_identity
         self._last_own_epoch=s['epoch']
+        self._last_own_tick=s['executed_tick']
+        self._last_own_harvest_revision=revision
         result={'status':'observed','observed_tick_ms':s['executed_tick'],'units':rows}
+        if unassigned is not None:result['unassigned_gatherers']=unassigned
         self.last_own_unit_eligibility=eligibility
         if lifetime_schema:result['identity_semantics']='lawful_observation_lifetimes; hidden_gaps_not_linked'
         return result
@@ -411,8 +456,8 @@ class Stage5(Stage4):
 
         This is the same selected_own_values path as current_selection, without
         the redundant initial ticket probe when a foreground action already
-        returned the live ticket. A missing local member falls back once to a
-        fresh own snapshot; unselected or enemy pointers never acquire values.
+        returned the live ticket. A missing member or changed worker revision
+        requires a fresh own snapshot. Enemy pointers never acquire values.
         """
         if isinstance(ticket,dict):
             try:ticket=SelectionTicket(**{key:ticket[key] for key in SelectionTicket.__dataclass_fields__})
@@ -451,6 +496,13 @@ class Stage5(Stage4):
             types_by_command=self._last_own_types_by_command_identity
             snapshot_ok=all(identity in by_command and identity in types_by_command
                             for _,identity,owned in selected_pointers if owned)
+            if (snapshot_ok and getattr(self._client,'harvest_address',None) is not None
+                    and any(owned for _,_,owned in selected_pointers)):
+                # A worker can change jobs without changing its selection or
+                # identity. Builders and depots also have dependent roster rows.
+                read_revision=getattr(self._client,'harvest_revision',None)
+                current=read_revision() if callable(read_revision) else None
+                snapshot_ok=type(current) is int and current==self._last_own_harvest_revision
         if not snapshot_ok:
             own=self.own_units(unit_budget=1700,text_budget_bytes=text_budget_bytes,encoding=encoding)
             if own['status']!='observed':return own
@@ -471,7 +523,10 @@ class Stage5(Stage4):
         if (after['epoch']!=ticket.epoch or after['selection_generation']!=ticket.generation or
                 after['selection_count']!=ticket.count or count!=ticket.count):
             return {'status':'rejected','reason':'selection_changed_during_read'}
-        return {'selection':asdict(ticket),'owned':count>0 and len(members)==count,'members':members}
+        result={'selection':asdict(ticket),'owned':count>0 and len(members)==count,'members':members}
+        if any(row.get('position') is not None for row in members) and type(getattr(self,'_last_own_tick',None)) is int:
+            result['positions_observed_tick_ms']=self._last_own_tick
+        return result
 
     def current_selection(self,*,text_budget_bytes=65536,encoding='cp1252',reuse_own_snapshot=False):
         """Current real selection, with names/positions of its own members.
@@ -684,12 +739,15 @@ class Stage5(Stage4):
         """Current interface contracts; automatic information, no play advice."""
         return {
             'information':'The player host automatically acquires and delivers lawful selection, panel, command-card, resources, unit, terrain, placement, history and notification information. Agent queries and learn_details are not prerequisites. Internal read methods remain host implementation details.',
-            'learning':'A legal single selection continuously visible for details_wait_ms automatically begins and completes detailed learning. Repeated reads, including the legacy learn_details flag, do not restart attention. Changed selection, camera, visible numerical/skill rules or mission building permissions require a fresh interval. Temporary redraw suppression of an unchanged previously visible card preserves timing; cached identity supplies no new skill/cost evidence or current action permission. Completed observations preserve their original epoch/timestamp even after selection changes.',
+            'learning':'A legal single selection continuously visible for details_wait_ms automatically begins and completes detailed learning. Repeated reads, including the legacy learn_details flag, do not restart attention. Moving the camera alone preserves timing while the same single-selection panel remains valid. Changed selection, visible numerical or skill rules, or mission building permissions require a fresh interval. Temporary redraw suppression of an unchanged previously visible card preserves timing. Cached identity supplies no new skill or cost evidence or current action permission. Completed observations preserve their original epoch and timestamp even after selection changes.',
             'delivery':'Completed panel values and public observation payloads commit in PanelKnowledge before native storage is acknowledged. The host durably queues observations before acknowledging handoff receipts. Unacknowledged facts replay with a stable observation_id; replay does not assert the old unit is still selected or alive.',
             'build_options':'After the detail interval, build_options contains this mission-permitted building labels reachable in the actual selected own actor loaded button-set submenu graph. availability=allowed_in_mission does not assert current resources or prerequisites. build_options_status=unsupported_loaded_buttonset explicitly marks an unsupported graph; no partial list is presented as complete. Discovery does not open or mutate real menus. Current enabled flags and actionable button tickets come from the actual current command card.',
             'skills':'Legally learned skill names are reused on current own group or offscreen command cards only when the actual loaded label matches knowledge for a selected member type. New names and costs require legal detailed learning. Current enabled state is distinct from learned cost/name knowledge.',
             'progress':'A lawful selected own panel can report work_progress.percent from its actual visible progress bar after the detail interval. It has no remaining-time estimate. Offscreen own work exposes verified project/queue names, never hidden progress or timers.',
-            'selection':'Actual native selection has at most twelve members. Its ticket remains valid across camera movement when selection identity is unchanged. Orders require own actors; targets obey current viewport/minimap conditions. HUD activate_button train/research/upgrade/skill/Addon-mode initiation requires the actual own unit or building currently selected; the camera need not be over it. select_at/select_box and ground target clicks still require target coordinates inside the current viewport.',
+            'selection':'Actual native selection has at most twelve members. Its ticket remains valid across camera movement when selection identity is unchanged. Orders require own actors; targets obey current viewport/minimap conditions. HUD activate_button train/research/upgrade/skill/Addon-mode initiation requires the actual own unit or building currently selected; the camera need not be over it. Point, box and ground clicks use actual viewport coordinates. select_at with gathering alone picks one matching selectable own worker in view.',
+            'larvae':'Own mothers in view report larva_count when confirmed. select_at(larva_of=entity_token) selects one random visible larva belonging to that mother. select_same_type(larva=True) uses a native double click across mothers. The actual Select Larva button acts on a selected mother. Production is a separate action.',
+            'geometry':'bounds_px gives inclusive left, top, right, bottom extents around the unit center in pixels. Null means unknown. Placement uses its own tile footprint.',
+            'gathering':'Own mineral and gas workers report the resource site or null during gathering and return. Ordinary box selection includes actual workers inside it. Check members. Receiving bases count each active worker at its last observed return target. Unassigned workers are counted separately.',
             'budget':'Camera, selection and native commands/cancellations share the configured action interval, at least 334ms and at most three operations per second. Automatic information and learning consume no game action. Sequential cancellation charges each actual entry.',
             'terrain':'Terrain uses world pixels, 32-pixel tiles and 8-pixel walk cells. Geometry, current occupancy and last-observed fog state have distinct evidence and timestamps. Unknown remains unknown. Height levels and terrain categories are separate. Walkability describes individual cells. Check the route and the unit footprint separately.',
             'placement':'Preview exists only during a real pending placement and describes main/Addon footprints plus engine_click_point. valid describes buildability, not route clearance. Explored-fog valid=null/can_issue_target=true leaves dynamic revalidation to native arrival. Unexplored or UI-obscured placement remains unavailable.',
@@ -741,11 +799,12 @@ class Stage5(Stage4):
         records visible labels; it never claims single-unit armor, attack, HP,
         production or cargo facts.
         """
+        from .panel_card import group_card_temporary
         count=state.get('selection_count');kinds=set(member_types)
         paused=bool(state.get('paused',False) or state.get('pause',False))
         if (type(count) is not int or not 2<=count<=12
                 or not state.get('active') or paused or state.get('menu_open')
-                or len(kinds)!=1):
+                or len(kinds)!=1 or group_card_temporary(member_stamp)):
             self._group_card_dwell=None
             return
         kind=next(iter(kinds))
@@ -921,8 +980,11 @@ class Stage5(Stage4):
                 state['game_base']+(0x68c9bc-0x400000),2))[0]
             except Exception:pass
             build_submenu=(menu is not None and menu not in member_types)
-        self._observe_group_command_card(state,member_types,member_stamp,
-                                         skill_items,basic_items,buttons)
+        if build_submenu or state['command_phase'] in (2,3):
+            self._group_card_dwell=None
+        else:
+            self._observe_group_command_card(state,member_types,member_stamp,
+                                             skill_items,basic_items,buttons)
         cache=getattr(self,'_card_button_names',None)
         if cache is None:
             cache={};self._card_button_names=cache
@@ -1102,7 +1164,11 @@ class Stage5(Stage4):
         """Resolve a witnessed point through the normal, current viewport observation."""
         if not isinstance(entity_token, str) or not entity_token.startswith('entity:'):
             raise ValueError('current own entity_token required')
-        view = self.observe_view(unit_budget=1700)
+        # Resolve the actual visible hit point privately, never the public
+        # resource-site marker of a worker on its way back to a depot.
+        view = (self._read_viewport(1700,None,65536,'cp1252',units_only=True,for_click=True)
+                if getattr(self._client,'harvest_address',None) is not None
+                else self.observe_view(unit_budget=1700))
         if view.get('status') != 'observed':
             # Only the read was attempted. A lost observation cannot make
             # the unissued unit action an unknown game outcome.
@@ -1118,7 +1184,43 @@ class Stage5(Stage4):
         return None, {'status': 'rejected', 'reason': 'own_unit_not_clickable_in_view',
                       'command_sent': False, 'automatic_retry': False}
 
-    def select_at(self, x=None, y=None, *, add=False, entity_token=None):
+    def select_same_type(self, x=None, y=None, *, larva=None):
+        """Native double-click by point, or use larva=True alone for own visible larvae."""
+        if larva is None and x is not None and y is not None:
+            return super().select_same_type(x,y)
+        if larva is not True or x is not None or y is not None:
+            raise ValueError('use x and y or larva=true alone')
+        return select_larva(self)
+
+    def select_at(self, x=None, y=None, *, add=False, entity_token=None, gathering=None, larva_of=None):
+        """Select by point, visible own token, gathering filter or larva_of.
+
+        With the optional worker table, gathering='mineral' or 'gas' alone
+        selects one random matching own worker in the operable view.
+        larva_of takes one visible own mother's entity_token alone.
+        """
+        if larva_of is not None:
+            if (not isinstance(larva_of,str) or not larva_of.startswith('entity:')
+                    or x is not None or y is not None or add is not False
+                    or gathering is not None or entity_token is not None):
+                raise ValueError('use larva_of with one own mother entity_token alone')
+            return select_larva(self,larva_of)
+        if gathering is not None:
+            if (gathering not in ('mineral','gas') or x is not None or y is not None
+                    or entity_token is not None or add is not False):
+                raise ValueError('use gathering=mineral or gas alone for single selection')
+            if getattr(self._client,'harvest_address',None) is None:
+                return {'status':'rejected','reason':'gathering_selection_unavailable',
+                        'command_sent':False,'automatic_retry':False}
+            import secrets
+            result=self._select('select-gatherer',1 if gathering=='mineral' else 2,secrets.randbits(31))
+            if (result.get('status')=='selected' and (result['selection']['count']!=1
+                    or result['selection']['epoch']!=self._epoch)):
+                return {'status':'outcome_unknown','reason':'selection_changed_during_read','automatic_retry':False}
+            if result.get('status')=='rejected' and result.get('reason')=='no_selectable_unit':
+                return {'status':'rejected','reason':'no_matching_gatherer_in_view',
+                        'command_sent':False,'automatic_retry':False}
+            return result
         if entity_token is None:
             if x is None or y is None:
                 raise ValueError('select_at requires x and y or an entity_token')

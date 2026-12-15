@@ -6,6 +6,9 @@ static DWORD detail_values[14];
 static int panel_visible(BYTE *u);
 static int panel_hud_visible(BYTE *u);
 static void panel_detail_stamp(BYTE *u,DWORD *stamp);
+#if SCAPI_VERSION >= 27
+static DWORD stage4_selected_spell_bits(BYTE *u);
+#endif
 
 /* Target 1.05's 0x424660 tests this exact per-player byte for 3 or 4.
    Separate from alliance and unit owner; never export the player table. */
@@ -133,6 +136,53 @@ static DWORD panel_visible_cost_stamp(DWORD type,BYTE *record,DWORD flags) {
     /* The native renderer skips zero cost fields at 4A22BC..4A22BF. */
     return U16(0x69f548+tech*2);
 }
+/* Current HUD control, matching the native first-id lookup. No probing
+   unselected actors or invisible records. Lists have no fixed length. */
+static BYTE *stage4_visible_control(WORD id) {
+    BYTE *root=*(BYTE**)AT(0x68ca68),*node,*slow,*fast;
+    if(!readable(root,0x46))return NULL;
+    if(*(WORD*)(root+0x22)) {
+        root=*(BYTE**)(root+0x32);if(!readable(root,0x46))return NULL;
+    }
+    slow=fast=node=*(BYTE**)(root+0x42);
+    while(node) {
+        if(!readable(node,0x2a))return NULL;
+        if(*(WORD*)(node+0x20)==id)return (*(DWORD*)(node+0x18)&8)?node:NULL;
+        node=*(BYTE**)node;
+        if(fast){if(!readable(fast,4))return NULL;fast=*(BYTE**)fast;}
+        if(fast){if(!readable(fast,4))return NULL;fast=*(BYTE**)fast;}
+        if(slow){if(!readable(slow,4))return NULL;slow=*(BYTE**)slow;}
+        if(fast && fast==slow)return NULL;
+    }
+    return NULL;
+}
+/* 4A4ACF..4A4BE9 renders stat_txt 33C + race in signed control -20.
+   Use its actual localized pointer, never infer power from idle weapons. */
+static DWORD stage4_disabled_label(BYTE *u) {
+    BYTE *table,*node,*text;DWORD id,offset,count;
+    if(u[0x4c]!=U32(0x4f30c0) || !(U32(0x6b0358+4u*(*(WORD*)(u+0x64)))&1u) ||
+       *(BYTE**)AT(0x68d2f8)!=u || *(BYTE**)AT(0x684940)!=u)return 0;
+    node=stage4_visible_control(0xffec);if(!node)return 0;
+    text=*(BYTE**)(node+0x14);table=*(BYTE**)AT(0x68d344);
+    if(!text || !readable(table,2+2*0x33e))return 0;
+    count=*(WORD*)table;
+    for(id=0x33c;id<=0x33e && id<=count;++id) {
+        offset=*(WORD*)(table+2*id);
+        if(offset>=2+2*count && table+offset==text)return id;
+    }
+    return 0;
+}
+/* Reuse private panel_visual bits 16..23; low word remains the sprite
+   and bits 24..31 remain the separately gated visible-spell sample. */
+static DWORD stage4_card_context(BYTE *u) {
+    DWORD type=*(WORD*)(u+0x64),status=*(DWORD*)(u+0xdc);
+    if(u[0x4c]!=U32(0x4f30c0))return 0;
+    if((U32(0x6b0358+4u*type)&1u) && !(status&1u))return 0x30000u;
+    if((status&0x10u) || U32(0x653948) || U8(0x69f48c) ||
+       (U16(0x68c9bc)!=*(WORD*)(u+0x94) && U16(0x68c9bc)>=228) ||
+       stage4_disabled_label(u))return 0x10000u;
+    return 0;
+}
 static void panel_detail_stamp(BYTE *u,DWORD *stamp) {
     DWORD type=*(WORD*)(u+0x64),hash=0,n=0;BYTE *root,*node;
     stamp[0]=type;stamp[1]=u[0x4c];stamp[2]=U8(0x6ae500+type);
@@ -165,7 +215,9 @@ static void panel_detail_stamp(BYTE *u,DWORD *stamp) {
     /* An unfinished zero-button building changes no command card on
        completion, so fold its lifecycle bit into the dwell stamp. */
     hash=hash*33u+(((U32(0x6b0358+type*4u)&1u) && !(*(DWORD*)(u+0xdc)&1u))?1u:0u);
-    stamp[13]=hash;
+    /* An unpowered and a powered passive building can both have no buttons.
+       They must never share a detail interval. */
+    stamp[13]=hash*33u+stage4_card_context(u);
 }
 static void stage4_fill_panel(BYTE *u,DWORD *values,ScapiState *out) {
     DWORD type=*(WORD*)(u+0x64),owner=u[0x4c],hp;
@@ -177,7 +229,7 @@ static void stage4_fill_panel(BYTE *u,DWORD *values,ScapiState *out) {
     out->panel_rescuable=!out->panel_owned && stage4_rescuable_owner(owner);
     out->panel_type=type;
     out->panel_owner=owner;
-    out->panel_visual=*(WORD*)(*(BYTE**)(u+12)+8);
+    out->panel_visual=*(WORD*)(*(BYTE**)(u+12)+8)|stage4_card_context(u);
     out->panel_has_health=panel_health_visible(u);
     hp=*(DWORD*)(u+8);out->panel_hp=(hp+255u)/256u;
     out->panel_max_hp=U32(0x6abd38+type*4)/256u;
@@ -220,6 +272,11 @@ static DWORD stage4_observe(int learn) {
     stage4_fill_panel(u,values,&SCAPI_State);
 #ifdef SCAPI_STAGE5
     if(SCAPI_State.details_ready)stage5_auto_capture(u,values,now);
+#endif
+#if SCAPI_VERSION >= 27
+    /* The low WORD is the existing sprite ID. History/completion continues
+       to call stage4_fill_panel directly and receives no spell sample. */
+    SCAPI_State.panel_visual|=stage4_selected_spell_bits(u);
 #endif
     return SC_OK;
 }

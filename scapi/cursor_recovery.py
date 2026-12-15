@@ -15,17 +15,58 @@ import subprocess
 import sys
 import threading
 
-GAME = ntpath.normcase(r'D:\Starcraft\starcraft.exe')
+GAME_EXE_ENV = 'SCAPI_GAME_EXE'
+DEFAULT_GAME_EXE = 'D:/Starcraft/starcraft.exe'
 WAIT_OBJECT_0, WAIT_TIMEOUT, INFINITE = 0, 258, 0xffffffff
 _start_lock = threading.Lock()
 _last_watch = None
 
 
-def identity(value):
+def _game_path(value=None):
+    """Validate a local drive-absolute starcraft.exe path at call time."""
+    if value is None:
+        value = os.environ.get(GAME_EXE_ENV, DEFAULT_GAME_EXE)
+    try:
+        text = os.fspath(value)
+    except TypeError as error:
+        raise ValueError('exact game path required') from error
+    if not isinstance(text, str) or not text or '\0' in text:
+        raise ValueError('exact game path required')
+    if len(text) >= 260 or text.endswith(('\\', '/')):
+        raise ValueError('exact bounded game path required')
+    if (len(text) < 3 or not text[0].isascii() or not text[0].isalpha()
+            or text[1] != ':' or text[2] not in '\\/'):
+        raise ValueError('exact drive-absolute game path required')
+    normalized = text.replace('/', '\\')
+    if ':' in normalized[2:] or any(char in normalized for char in '<>"|?*'):
+        raise ValueError('exact local game path required')
+    normalized = ntpath.normpath(normalized)
+    if len(normalized) >= 260 or ntpath.basename(normalized).casefold() != 'starcraft.exe':
+        raise ValueError('exact starcraft.exe path required')
+    return normalized
+
+
+def _game_key(value):
+    try:
+        text = os.fspath(value)
+    except TypeError:
+        return ''
+    if not isinstance(text, str) or not text:
+        return ''
+    return ntpath.normcase(ntpath.normpath(text.replace('/', '\\'))).casefold()
+
+
+def resolve_game_path(value=None):
+    """Public call-time resolver: explicit, then SCAPI_GAME_EXE, then default."""
+    return _game_path(value)
+
+
+def identity(value, game=None):
     pid, creation = value.get('pid'), value.get('creation_time_filetime')
+    expected = _game_path(game)
     if (type(pid) is not int or not 0 < pid < 2**32 or
             type(creation) is not int or not 0 < creation < 2**64 or
-            ntpath.normcase(ntpath.normpath(str(value.get('path', '')))) != GAME):
+            _game_key(value.get('path', '')) != _game_key(expected)):
         raise ValueError('exact game PID, FILETIME and path required')
     return pid, creation
 
@@ -95,13 +136,13 @@ class Windows:
         return {'api_success': ok, 'win32_error': 0 if ok else C.get_last_error()}
 
 
-def watch_game_exit(expected, *, platform, ready, record):
+def watch_game_exit(expected, *, platform, ready, record, game=None):
     """No memory access, retries, process discovery, or reset on API shutdown."""
-    pid, creation = identity(expected)
+    pid, creation = identity(expected, game)
     handle = platform.open_process(pid)
     mutex, owned = None, False
     try:
-        if identity(platform.metadata(handle, pid)) != (pid, creation):
+        if identity(platform.metadata(handle, pid), game) != (pid, creation):
             raise ValueError('game process identity changed')
         mutex, exists = platform.mutex(f'Local\\SCAPI.CursorReset.{pid}.{creation}')
         owned = not exists
@@ -132,10 +173,11 @@ def watch_game_exit(expected, *, platform, ready, record):
             platform.close(handle)
 
 
-def arm_game_exit_cursor_reset(expected):
+def arm_game_exit_cursor_reset(expected, *, game=None):
     """Called after an API client has verified its exact game connection."""
     global _last_watch
-    key = identity(expected)
+    game_path = _game_path(game)
+    key = identity(expected, game_path)
     with _start_lock:
         if _last_watch is not None:
             old_key, old_platform, owner, receipt, _child = _last_watch
@@ -152,7 +194,8 @@ def arm_game_exit_cursor_reset(expected):
         child, owner = None, None
         try:
             child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--pid', str(key[0]),
-                '--creation', str(key[1]), '--ready-event', name, '--evidence', str(evidence)],
+                '--creation', str(key[1]), '--game', game_path,
+                '--ready-event', name, '--evidence', str(evidence)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 close_fds=True, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
             if platform.wait(event, 5000) != WAIT_OBJECT_0:
@@ -169,7 +212,8 @@ def arm_game_exit_cursor_reset(expected):
             if (str(actual['creation_time_filetime']) != row.get('helper_creation_time_filetime') or
                     platform.wait(owner, 0) != WAIT_TIMEOUT):
                 raise RuntimeError('game-exit cursor reset owner identity changed or exited')
-            result = {'status': 'watching', 'helper_pid': owner_pid, 'evidence_path': str(evidence)}
+            result = {'status': 'watching', 'helper_pid': owner_pid, 'evidence_path': str(evidence),
+                      'game_path': game_path}
             _last_watch = key, platform, owner, result, child
             owner = None  # The cache owns this handle until the owner exits.
             return dict(result)
@@ -184,23 +228,26 @@ def arm_game_exit_cursor_reset(expected):
             platform.close(event)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--pid', type=int, required=True)
     parser.add_argument('--creation', type=int, required=True)
+    parser.add_argument('--game', help='selected starcraft.exe (default: SCAPI_GAME_EXE)')
     parser.add_argument('--ready-event', required=True)
     parser.add_argument('--evidence', type=Path, required=True)
-    args = parser.parse_args()
-    expected = {'pid': args.pid, 'creation_time_filetime': args.creation, 'path': GAME}
-    event, owner_creation = None, None
+    args = parser.parse_args(argv)
+    game, event, owner_creation = None, None, None
     def record(value):
         value = {'at_utc': datetime.now(timezone.utc).isoformat(),
                  'pid': args.pid, 'creation_time_filetime': str(args.creation),
+                 'game_path': game,
                  'helper_pid': os.getpid(), 'helper_creation_time_filetime': owner_creation, **value}
         temporary = args.evidence.with_suffix('.' + str(os.getpid()) + '.tmp')
         temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         temporary.replace(args.evidence)
     try:
+        game = _game_path(args.game)
+        expected = {'pid': args.pid, 'creation_time_filetime': args.creation, 'path': game}
         platform = Windows()
         own_handle = platform.open_process(os.getpid())
         try:
@@ -211,7 +258,7 @@ def main():
         # API clients launch a duplicate helper and the first parent has exited.
         event = platform.event(args.ready_event)
         result = watch_game_exit(expected, platform=platform,
-            ready=lambda: platform.checked(platform.k.SetEvent(event)), record=record)
+            ready=lambda: platform.checked(platform.k.SetEvent(event)), record=record, game=game)
         return 0 if result.get('api_success', True) else 1
     except Exception as error:
         args.evidence = args.evidence.with_suffix('.failed.' + str(os.getpid()) + '.json')

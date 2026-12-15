@@ -106,13 +106,53 @@ def _rect(left, top, right, bottom):
     return {"left": left, "top": top, "right": right, "bottom": bottom}
 
 
-def _markers(colors, width, height, left, top, scale):
+def _rgb_tuple(value):
+    if (isinstance(value, (list, tuple)) and len(value) == 3
+            and all(type(channel) is int and 0 <= channel <= 255 for channel in value)):
+        return tuple(value)
+    return None
+
+
+def _marker_palette(player_colors):
+    if not isinstance(player_colors, dict) or player_colors.get("status") != "observed":
+        return None
+    rows = player_colors.get("slots")
+    overrides = player_colors.get("display_overrides")
+    if not isinstance(rows, list) or len(rows) != 12 or not isinstance(overrides, dict):
+        return None
+    colors = set()
+    for slot, row in enumerate(rows, 1):
+        if (not isinstance(row, dict) or type(row.get("player_slot")) is not int
+                or row["player_slot"] != slot):
+            return None
+        color = _rgb_tuple(row.get("minimap_rgb"))
+        if color is None:
+            return None
+        colors.add(color)
+        if "remembered_minimap_rgb" in row:
+            remembered = _rgb_tuple(row["remembered_minimap_rgb"])
+            if remembered is None:
+                return None
+            colors.add(remembered)
+    for role in ("own_units", "resources", "camera_outline", "own_attack_alert"):
+        if role not in overrides and role == "own_attack_alert":
+            continue
+        color = _rgb_tuple(overrides.get(role))
+        if color is None:
+            return None
+        colors.add(color)
+    return colors
+
+
+def _markers(colors, width, height, left, top, scale, palette):
     candidates = []
     for color, points in _patches(colors, width, height):
         xs, ys = zip(*points)
         x0, y0, x1, y1 = min(xs), min(ys), max(xs) + 1, max(ys) + 1
         salient = _marker_color(color)
-        if not salient and (x1 - x0 > 8 or y1 - y0 > 8):
+        compact = x1 - x0 <= 8 and y1 - y0 <= 8
+        known_color = palette is not None and color in palette
+        if not salient and not compact:
             continue
         # The player's camera outline is a hollow, usually white rectangle.
         if (min(color) >= 176 and x1 - x0 >= 8 and y1 - y0 >= 6
@@ -129,11 +169,12 @@ def _markers(colors, width, height, left, top, scale):
         dark_ring = sum(map(_near_black, ring))
         # A dim glyph or an isolated patch of rendered fog can also stand out
         # against black shroud. Keep its location without calling it a unit.
-        if not salient and (not ring or 4 * dark_ring < 3 * len(ring)
-                            or any(map(_marker_color, ring))):
+        if not salient and not known_color and (not ring or 4 * dark_ring < 3 * len(ring)
+                                                or any(map(_marker_color, ring))):
             continue
         marker = {"pixel": {"x": left + x, "y": top + y}, "rgb": list(color),
-                  "appearance": "contrast_region" if salient else "isolated_dim_region",
+                  "appearance": ("contrast_region" if salient else
+                                 "palette_color_region" if known_color else "isolated_dim_region"),
                   "pixel_bounds": _rect(left + x0, top + y0, left + x1, top + y1),
                   "world_bounds": _rect(scale * x0, scale * y0, scale * x1, scale * y1)
                   if scale else None, "pixel_count": len(points),
@@ -162,9 +203,11 @@ def extract_minimap_display(rgb, width, height, geometry):
                       for y in range(top, top + map_h))
     colors = _pixel_colors(pixels)
     scale = _world_scale(geometry, map_w, map_h)
-    markers, total = _markers(colors, map_w, map_h, left, top, scale)
+    player_colors = geometry.get("player_colors")
+    palette = _marker_palette(player_colors)
+    markers, total = _markers(colors, map_w, map_h, left, top, scale, palette)
     png = encode_rgb_png(map_w, map_h, pixels)
-    return {"status": "observed", "source": "player_visible_minimap",
+    result = {"status": "observed", "source": "player_visible_minimap",
             "coordinate_space": "screen_integer_pixels",
             "map_image": {"left": left, "top": top, "width": map_w, "height": map_h},
             "world_pixels": {"width_px": map_w * scale, "height_px": map_h * scale} if scale else None,
@@ -172,16 +215,27 @@ def extract_minimap_display(rgb, width, height, geometry):
             "display_grid": _display_grid(colors, map_w, map_h),
             "raster": {"width": map_w, "height": map_h, "encoding": "png_base64",
                        "data": base64.b64encode(png).decode("ascii")}}
+    if palette is not None:
+        result["player_colors"] = player_colors
+    elif player_colors is not None:
+        unavailable = _unavailable("current_player_colors_unavailable")
+        if isinstance(player_colors, dict) and player_colors.get("status") == "unavailable":
+            unavailable = _unavailable(player_colors.get("reason", unavailable["reason"]))
+        result["player_colors"] = unavailable
+    return result
 
 
-def read_minimap_display(target, geometry, *, capture=None, viewport=None):
+def read_minimap_display(target, geometry, *, capture=None, viewport=None,
+                         confirm_player_colors=None):
     """Sample the exact game through the host's synchronous capture callback.
 
     The host verifies authorization, process identity and the foreground game
     before and after copying fresh pixels. On success the callback returns a
     dictionary with status='captured', width=640, height=480 and packed RGB bytes.
     It can also return a failure dictionary with a reason. Saved frames are
-    outside this contract.
+    outside this contract. When supplied, confirm_player_colors returns the
+    game's corresponding color table immediately after capture. A table change
+    makes the legend unavailable while leaving the captured pixels available.
     """
     if _map_rect(geometry) is None:
         return _unavailable("minimap_geometry_unavailable")
@@ -194,6 +248,17 @@ def read_minimap_display(target, geometry, *, capture=None, viewport=None):
     if not isinstance(frame, dict) or frame.get("status") != "captured":
         reason = frame.get("reason") if isinstance(frame, dict) else None
         return _unavailable(reason or "game_frame_unavailable")
+    player_colors = geometry.get("player_colors")
+    if callable(confirm_player_colors) and _marker_palette(player_colors) is not None:
+        try:
+            after = confirm_player_colors()
+        except (OSError, ValueError, RuntimeError):
+            after = None
+        if after != player_colors:
+            geometry = {
+                **geometry,
+                "player_colors": _unavailable("player_colors_changed_during_capture"),
+            }
     result = extract_minimap_display(frame.get("rgb"), frame.get("width"), frame.get("height"), geometry)
     if isinstance(viewport, dict) and result["status"] == "observed":
         from .fog_appearance import inspect_viewport

@@ -10,7 +10,6 @@ from pathlib import Path
 import struct
 import sys
 
-TARGET = Path('D:/Starcraft/starcraft.exe')
 READ_ACCESS = 0x0400 | 0x0010
 MAX32_END = 1 << 32
 
@@ -37,6 +36,28 @@ def checked_range(address, size):
 
 def path_key(path):
     return str(Path(path).resolve()).casefold()
+
+
+def resolve_target(target=None):
+    """Resolve a selected starcraft.exe at call time without process discovery.
+
+    An explicit target wins; otherwise SCAPI_GAME_EXE is read each call and the
+    canonical D:/Starcraft/starcraft.exe remains the fallback.
+    """
+    try:
+        from scapi.game_install import resolve_game_executable
+    except ImportError:
+        # Direct `python tools/stage2_readprobe.py` adds only tools/ to sys.path.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from scapi.game_install import resolve_game_executable
+    return Path(resolve_game_executable(target))
+
+
+def load_profile(target=None):
+    """Return the inert identity profile for the selected executable."""
+    path = resolve_target(target)
+    return {'target': str(path), 'exe_name': path.name,
+            'path_key': path_key(path), 'selected_path': True, 'memory_read': False}
 
 
 def module_address(module, rva, size):
@@ -72,9 +93,11 @@ class MEMORY_BASIC_INFORMATION(C.Structure):
 
 
 class WinAPI:
-    def __init__(self):
+    def __init__(self, target=None):
         if sys.platform != "win32" or C.sizeof(C.c_void_p) != 8:
             raise ProbeError("unsupported_host", "Use 64-bit Python on Windows")
+        self.explicit_target = None if target is None else resolve_target(target)
+        self.target = self.explicit_target or resolve_target()
         self.k = C.WinDLL("kernel32", use_last_error=True)
         signatures = {
             "OpenProcess": ([W.DWORD, W.BOOL, W.DWORD], W.HANDLE),
@@ -100,6 +123,14 @@ class WinAPI:
         return ProbeError("win32_error", operation + " failed",
                           winerror=C.get_last_error(), operation=operation, **details)
 
+    def target_path(self, target=None):
+        """Resolve an explicit target, the constructor target, or current env."""
+        if target is not None:
+            return resolve_target(target)
+        if self.explicit_target is not None:
+            return self.explicit_target
+        return resolve_target()
+
     def image_path(self, handle):
         buffer = C.create_unicode_buffer(32768)
         size = W.DWORD(len(buffer))
@@ -113,7 +144,8 @@ class WinAPI:
             raise self.failure("CreateToolhelp32Snapshot", pid=pid)
         return handle
 
-    def processes(self):
+    def processes(self, target=None):
+        wanted = self.target_path(target)
         results = []
         handle = self.snapshot(0x00000002, 0)
         try:
@@ -121,14 +153,14 @@ class WinAPI:
             entry.dwSize = C.sizeof(entry)
             ok = self.k.Process32FirstW(handle, C.byref(entry))
             while ok:
-                if entry.szExeFile.casefold() == TARGET.name.casefold():
+                if entry.szExeFile.casefold() == wanted.name.casefold():
                     row = {"pid": entry.th32ProcessID, "exe_name": entry.szExeFile,
                            "exact_target": False}
                     query = self.k.OpenProcess(0x1000, False, entry.th32ProcessID)
                     if query:
                         try:
                             row["path"] = self.image_path(query)
-                            row["exact_target"] = path_key(row["path"]) == path_key(TARGET)
+                            row["exact_target"] = path_key(row["path"]) == path_key(wanted)
                         except ProbeError as exc:
                             row["error"] = exc.record()
                         finally:
@@ -143,7 +175,8 @@ class WinAPI:
             self.k.CloseHandle(handle)
         return results
 
-    def module(self, pid):
+    def module(self, pid, target=None):
+        wanted = self.target_path(target)
         handle = self.snapshot(0x00000008 | 0x00000010, pid)
         found = []
         try:
@@ -151,7 +184,7 @@ class WinAPI:
             entry.dwSize = C.sizeof(entry)
             ok = self.k.Module32FirstW(handle, C.byref(entry))
             while ok:
-                if path_key(entry.szExePath) == path_key(TARGET):
+                if path_key(entry.szExePath) == path_key(wanted):
                     found.append({"base": entry.modBaseAddr, "size": entry.modBaseSize,
                                   "path": entry.szExePath})
                 ok = self.k.Module32NextW(handle, C.byref(entry))
@@ -221,4 +254,31 @@ class WinReader:
             raise self.api.failure("ReadProcessMemory", address=hex(address), requested=size,
                                    received=count.value, api_success=bool(ok))
         return bytes(buffer)
+
+
+def main(argv=None):
+    """Read-only process/module probe for an explicitly selected installation."""
+    import argparse
+    import json
+    parser = argparse.ArgumentParser(description="Read-only selected StarCraft process probe")
+    parser.add_argument("--target", "--game", dest="target", type=Path,
+                        help="selected starcraft.exe (default: SCAPI_GAME_EXE)")
+    args = parser.parse_args(argv)
+    api = WinAPI(args.target)
+    processes = api.processes()
+    modules = []
+    for row in processes:
+        if not row.get("exact_target"):
+            continue
+        try:
+            modules.append({"pid": row["pid"], "module": api.module(row["pid"])})
+        except ProbeError as error:
+            modules.append({"pid": row["pid"], "error": error.record()})
+    print(json.dumps({"profile": load_profile(args.target), "processes": processes,
+                      "modules": modules}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 

@@ -29,6 +29,9 @@ static DWORD stage5_detail_card_stamp(BYTE *u) {
     if(u[0x4c]!=U32(0x4f30c0))return 0;
     memset(fresh,0,sizeof(fresh));stage5_collect_card(fresh);
     if(stage5_card_collect_valid) {
+        /* A real zero-button card still needs its own interval after an
+           unavailable first read. Proven redraws keep this same cached hash. */
+        hash=1;
         for(i=0;i<9;++i)if(fresh[i].slot) {
             flags=*(DWORD*)((BYTE*)(uintptr_t)fresh[i].node+0x18);
             hash=hash*33u+fresh[i].record+*(WORD*)((BYTE*)(uintptr_t)fresh[i].record+16);
@@ -158,6 +161,26 @@ static int stage5_auto_builds(BYTE *u,ScapiPanelText *rows,BYTE **strings,DWORD 
     }
     return 1;
 }
+/* Type 36 -> 4A7360. Mode 10 draws the own Egg's progress in control
+   16 and its target portrait in 17. Require the rendered records to agree
+   with this selected egg so cancellation/redraw cannot relabel a new one. */
+static BYTE *stage5_egg_target(BYTE *u,DWORD *percent) {
+    BYTE *progress,*icon,*record;DWORD target;
+    if(*(WORD*)(u+0x64)!=36 || u[0x4c]!=U32(0x4f30c0) ||
+       SCAPI_State.selection_count!=1 || *(BYTE**)AT(0x68d2f8)!=u ||
+       *(BYTE**)AT(0x684940)!=u || U8(0x68c9dc) || U8(0x68ca6c)!=10 ||
+       u[0xa4]>=5)return NULL;
+    progress=stage4_visible_control(16);icon=stage4_visible_control(17);
+    if(!progress || !icon || *(WORD*)(progress+0x24)>100 ||
+       *(WORD*)(icon+0x24)!=2)return NULL;
+    record=*(BYTE**)(icon+0x26);
+    if(!readable(record,10) || *(WORD*)(record+6)!=3)return NULL;
+    target=*(WORD*)(record+4);
+    if(target>=228 || *(WORD*)(record+8)!=target ||
+       *(WORD*)(u+0x98+2*u[0xa4])!=target)return NULL;
+    *percent=*(WORD*)(progress+0x24);
+    return (BYTE*)((UnitNameFn)AT(0x425390))(target);
+}
 static void stage5_auto_progress(ScapiAutoPanel *out) {
     BYTE *root=*(BYTE**)AT(0x68ca68),*node,*slow,*fast;DWORD flags;
     /* The UI writer 4A2E30 stores the rendered percentage at control+24.
@@ -186,6 +209,7 @@ static void stage5_auto_progress(ScapiAutoPanel *out) {
 static void stage5_auto_capture(BYTE *u,DWORD *values,DWORD now) {
     ScapiPanelText rows[240],row;BYTE *strings[240],*label;ScapiButton buttons[9];
     DWORD i,n=0,total,sequence,type=*(WORD*)(u+0x64),w,factor,*p,build_status=0,build_start,card_valid=0;
+    DWORD egg_percent=0,egg_valid=0,disabled;
     ScapiAutoPanel *fresh;
     if(SCAPI_State.auto_panel_fault)return;
     if(SCAPI_State.auto_panel_ack>SCAPI_State.auto_panel_sequence){SCAPI_State.auto_panel_fault=1;return;}
@@ -219,8 +243,24 @@ static void stage5_auto_capture(BYTE *u,DWORD *values,DWORD now) {
             row.cost=panel_visible_cost_stamp(type,(BYTE*)(uintptr_t)buttons[i].record,buttons[i].enabled?0:2);
             if(!stage5_auto_add(rows,strings,&n,row,(BYTE*)(uintptr_t)buttons[i].label_address))goto invalid;
         }
-        build_start=n;build_status=1;
-        if(!stage5_auto_builds(u,rows,strings,&n)){n=build_start;build_status=2;}
+        /* Target/status are transient HUD rows, never building options.
+           Both branches exclude the 228-entry build graph from this packet. */
+        disabled=stage4_disabled_label(u);
+        if(type==36) {
+            label=stage5_egg_target(u,&egg_percent);
+            if(label) {
+                memset(&row,0,sizeof(row));row.role=4;
+                if(!stage5_auto_add(rows,strings,&n,row,label))goto invalid;
+                egg_valid=1;
+            }
+        } else if(disabled) {
+            label=stage5_auto_label(disabled,0);
+            memset(&row,0,sizeof(row));row.role=5;
+            if(!label || !stage5_auto_add(rows,strings,&n,row,label))goto invalid;
+        } else if(!stage4_card_context(u)) {
+            build_start=n;build_status=1;
+            if(!stage5_auto_builds(u,rows,strings,&n)){n=build_start;build_status=2;}
+        }
         if(SCAPI_State.auto_panel_fault)return;
     }
     total=sizeof(ScapiAutoPanel)+n*sizeof(ScapiPanelText);
@@ -240,7 +280,9 @@ static void stage5_auto_capture(BYTE *u,DWORD *values,DWORD now) {
     /* Private role17: 1 while this building is under construction and its
        native completed bit is still clear, 0 when completed or non-building. */
     fresh->profiles[17]=((U32(0x6b0358+type*4u)&1u) && !(*(DWORD*)(u+0xdc)&1u))?1u:0u;
-    stage5_auto_progress(fresh);
+    if(type==36) {
+        fresh->progress_valid=egg_valid;fresh->progress_percent=egg_percent;
+    } else stage5_auto_progress(fresh);
     memcpy(fresh+1,rows,n*sizeof(ScapiPanelText));
     for(i=0;i<n;++i)memcpy((BYTE*)fresh+rows[i].offset,strings[i],rows[i].length);
     /* Producer retains the old allocation until its dedicated ack is seen. */

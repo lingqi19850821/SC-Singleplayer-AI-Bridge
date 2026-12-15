@@ -25,7 +25,7 @@ def action_result(reply):
     if op=='camera':
         return {'status':'applied','camera':{'x':s['actual_x'],'y':s['actual_y']}}
     if op=='move':return {'status':'enqueued'}
-    if op in ('select','box','same'):return {'status':'selected'}
+    if op in ('select','box','same','select-gatherer','select-larva','same-larva'):return {'status':'selected'}
     raise ValueError('not a public action')
 
 class Actions:

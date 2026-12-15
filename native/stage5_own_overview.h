@@ -72,7 +72,7 @@ static int stage5_own_entity(BYTE *u,DWORD local) {
     if(type>=228 || (U32(0x6b0358+type*4u)&0x10u))return 0;
     /* Actual target name-index: scanner/map-revealer/disruption/dark-swarm
        are spell or internal entities, not an additional owned actor. */
-    return type!=33 && type!=101 && type!=105 && type!=202;
+    return type!=33 && type!=73 && type!=101 && type!=105 && type!=202;
 }
 static int stage5_own_position(BYTE *u,LONG *x,LONG *y) {
     BYTE *sprite=*(BYTE**)(u+12);
@@ -162,6 +162,7 @@ static DWORD stage5_own_overview(void) {
     if(SCAPI_State.own_serial>=0xfffffffeu)return SC_INCOMPATIBLE_STATE;
     InterlockedIncrement((LONG*)&SCAPI_State.own_serial);
     stage5_entity_own_begin();
+    stage5_harvest_begin();
     SCAPI_State.own_address=(DWORD)(uintptr_t)stage5_own_items;
     SCAPI_State.own_count=0;
     for(i=0;i<1700;++i) {
@@ -176,6 +177,7 @@ static DWORD stage5_own_overview(void) {
         if((status&0x40u) || (status&0x20u))item->flags|=S5_OWN_LOADED;
         item->identity=stage5_entity_observe(u,1);item->type=type;
         item->command_identity=stage5_own_identity(u);
+        stage5_harvest_row(u,local,item->identity);
         if(U32(0x6b0358+type*4u)&1u) {
             item->flags|=S5_OWN_BUILDING;
             /* Native completed bit0 is the only construction-finished fact. */
@@ -195,10 +197,9 @@ static DWORD stage5_own_overview(void) {
                     item->flags|=S5_OWN_POSITION|S5_OWN_CARRIER_POSITION;
             }
         } else if(!(status&0x20u)) {
-            /* Carrier fighters in a hangar have a special parent chain not
-               yet verified for 1.05. Preserve their count without claiming
-               a stale hidden-sprite position. Burrowed actors are retained. */
-            if(!((type==73 || type==85) && ((*(BYTE**)(u+12))[14]&0x20u)) &&
+            /* Never use a hidden ammunition sprite as a current position.
+               Carrier fighters are only counted in the legal screen view. */
+            if(!(type==85 && ((*(BYTE**)(u+12))[14]&0x20u)) &&
                stage5_own_position(u,&item->x,&item->y))item->flags|=S5_OWN_POSITION;
         }
         if(stage5_item_worker_type(type))stage5_own_worker_accessory(u,local,count-1);

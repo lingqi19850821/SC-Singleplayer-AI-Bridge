@@ -66,7 +66,9 @@ static DWORD stage4_publish(DWORD kind,int x,int y,DWORD token);
 static void stage4_contacts_restart(void);
 #endif
 
+#ifndef AT
 #define AT(va) (game + ((DWORD)(va) - 0x400000u))
+#endif
 #define U8(va) (*(volatile BYTE*)AT(va))
 #define U16(va) (*(volatile WORD*)AT(va))
 #define U32(va) (*(volatile DWORD*)AT(va))
@@ -79,7 +81,7 @@ enum { S4_EVENT_TEXT=1,S4_EVENT_ATTACK=2,S4_EVENT_CONTACT=3,
        S5_EVENT_NUCLEAR_STALE=11,S5_EVENT_NUCLEAR_WARNING=12,S5_EVENT_MINIMAP_PING=13,
        S5_EVENT_ALLIED_CONTACT=14,S5_EVENT_RESCUABLE_CONTACT=15,S5_EVENT_NEUTRAL_CONTACT=16,
        S5_EVENT_UI_ERROR=17,S5_EVENT_ATTACK_LOCATION=20,S5_EVENT_LOCATED_WEAPON=21,
-       S5_EVENT_VESPENE_GEYSER_DEPLETED=22 };
+       S5_EVENT_VESPENE_GEYSER_DEPLETED=22,S5_EVENT_VISIBLE_DEATH=23 };
 #endif
 
 static int readable(const void *p, SIZE_T n) {
@@ -186,7 +188,8 @@ static int is_player_action(DWORD op) {
            || op==SC_MOVE_MINIMAP
 #endif
 #ifdef SCAPI_STAGE5
-           || (op>=SC_COMMAND_BUTTON && op<=SC_SAVE_VIEW)
+           || (op>=SC_COMMAND_BUTTON && op<=SC_SAVE_VIEW) || op==SC_SELECT_GATHERER
+           || op==SC_SELECT_LARVA || op==SC_SAME_LARVA
 #endif
            ;
 }
@@ -199,8 +202,8 @@ static int action_due(DWORD now) {
 #endif
 }
 /* Native rectangle queries already enforce geometry; only the operable-view
-   mask is added here. Target geometry table operands are retained in the
-   static evidence; these dimensions never become playable observations. */
+   mask is added here. Query actual sprites even when an observation
+   represents a gathering worker by its resource position. */
 static int operable_part(void *unit) {
     BYTE *u,*sprite;
     short *extent;
@@ -304,6 +307,8 @@ static DWORD rectangle_selection(int x,int y,int x2,int y2,int same) {
 #ifdef SCAPI_STAGE5
 #include "stage5_building_memory.h"
 #include "stage5_entity_identity.h"
+static DWORD stage5_harvest_sample(BYTE *u,DWORD local,DWORD identity);
+static void stage5_harvest_frame_end(DWORD count);
 #endif
 #include "stage4_view.h"
 #include "stage4_events.h"
@@ -316,6 +321,8 @@ static DWORD rectangle_selection(int x,int y,int x2,int y2,int same) {
 #include "stage5_auto_panel.h"
 #include "stage5_terrain.h"
 #include "stage5_resource_sites.h"
+#include "stage5_harvest.h"
+#include "stage5_larva.h"
 #include "stage5_groups.h"
 #include "stage5_own_overview.h"
 #include "stage5_build_sites.h"
@@ -385,6 +392,8 @@ static DWORD run_request(void) {
     if(SCAPI_State.operation==SC_OBSERVE_VIEW) {
         result=stage4_view();if(result)return result;
 #ifdef SCAPI_STAGE5
+        stage5_harvest_view();
+        stage5_larva_view();
         return stage5_terrain_request();
 #else
         return SC_OK;
@@ -407,6 +416,9 @@ static DWORD run_request(void) {
 #endif
 #ifdef SCAPI_STAGE5
     if(SCAPI_State.queued_order>1 || SCAPI_State.group_slot>9)return SC_BAD_ARGUMENT;
+    if(SCAPI_State.operation==SC_SELECT_GATHERER)return stage5_select_gatherer();
+    if(SCAPI_State.operation==SC_SELECT_LARVA || SCAPI_State.operation==SC_SAME_LARVA)
+        return stage5_select_larva();
     if(SCAPI_State.operation>=SC_COMMAND_CARD && SCAPI_State.operation<=SC_UNLOAD_ONE)
         return stage5_request();
     if(SCAPI_State.operation>=SC_GROUP_ASSIGN && SCAPI_State.operation<=SC_FOCUS_SELECTED)

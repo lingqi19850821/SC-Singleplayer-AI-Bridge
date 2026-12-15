@@ -85,6 +85,56 @@ static int stage4_sprite_chain_image_ok(BYTE *image,BYTE *sp) {
     }
     return 0;
 }
+#if SCAPI_VERSION >= 27
+#include "stage4_visible_effects.h"
+enum { S4_SPELL_LOCKDOWN=1,S4_SPELL_IRRADIATE=2,S4_SPELL_MATRIX=4,
+       S4_SPELL_STASIS=8,S4_SPELL_PLAGUE=16,
+       S4_SPELL_SAMPLED=128,S4_SPELL_SHIFT=24 };
+static DWORD stage4_sprite_spell_sample(BYTE *sp) {
+    BYTE *image;
+    DWORD steps=0,bits=S4_SPELL_SAMPLED;
+    if(!readable(sp,0x24) || (sp[14]&0x20u) || !(image=*(BYTE**)(sp+0x1c)))return 0;
+    while(image) {
+        WORD id;
+        if(++steps>5220u || !stage4_sprite_chain_image_ok(image,sp))return 0;
+        id=*(WORD*)(image+8);
+        if(id>=0x169u && id<=0x186u && image[0x16]!=1 && stage4_image_visible(image)) {
+            /* 1.05 target overlays: Lockdown 437AA5, Irradiate 4376DE,
+               Matrix front/back 437454/437469. Matrix-hit 437610 is transient;
+               Lockdown release 433E24 requests iscript Death (1). */
+            if(id<=0x16bu)bits|=S4_SPELL_LOCKDOWN;
+            else if(id>=0x17cu && id<=0x17eu)bits|=S4_SPELL_IRRADIATE;
+            else if(id>=0x173u && id<=0x178u)bits|=S4_SPELL_MATRIX;
+            /* 42E5DC/42E525 identify the persistent Stasis images, and
+               43E52D/43E4B1 the Plague ones. Exclude the 16C/183 clouds. */
+            else if(id>=0x16du && id<=0x16fu && stage4_has_effect_pixel(image))
+                bits|=S4_SPELL_STASIS;
+            else if(id>=0x184u && stage4_has_effect_pixel(image))
+                bits|=S4_SPELL_PLAGUE;
+        }
+        image=*(BYTE**)(image+4);
+    }
+    return bits;
+}
+static DWORD stage4_spell_sample(BYTE *u,BYTE *sp) {
+    DWORD type=*(WORD*)(u+0x64),mask=U32(0x65098c),bits,sub_bits;
+    BYTE *sub=*(BYTE**)(u+0x70),*sub_sprite;
+    if(type>=228 || (U32(0x6b0358+type*4u)&0x10u) ||
+       (*(DWORD*)(u+0xdc)&0x40u))return 0;
+    bits=stage4_sprite_spell_sample(sp);
+    if(!bits || !sub)return bits;
+    /* 41F330 attaches to the linked weapon subunit, while Matrix's back
+       image is attached to the parent. Report both on that parent alone. */
+    if(sub==u || !valid_unit(sub) || sub[0x4c]!=u[0x4c])return 0;
+    type=*(WORD*)(sub+0x64);
+    if(type>=228 || !(U32(0x6b0358+type*4u)&0x10u))return 0;
+    sub_sprite=*(BYTE**)(sub+0xc);
+    if(!readable(sub_sprite,0x24))return 0;
+    if(sub_sprite==sp || !(sub_sprite[12]&mask))return bits;
+    sub_bits=stage4_sprite_spell_sample(sub_sprite);
+    return sub_bits?bits|sub_bits:0;
+}
+#endif
 static DWORD stage4_building_damage_effects(BYTE *sp) {
     BYTE *image=*(BYTE**)(sp+0x1c);
     DWORD steps=0,count=0;
@@ -112,14 +162,28 @@ static DWORD stage4_building_appearance(BYTE *sp,DWORD type,DWORD *damage_count)
         construction=U32(0x6ad000+type*4u);
         normal=(WORD*)(AT(0x68be88)+*(WORD*)(sp+8)*2u);
         if(construction && construction<=0xffffu && readable(normal,2) &&
-           construction!=*normal && *(WORD*)(primary+8)==construction)
-            bits|=S4_VISUAL_CONSTRUCTION;
+           construction!=*normal) {
+            WORD drawn=*(WORD*)(primary+8);
+            /* 43BB74 builds the upgrade image from the pre-morph type.
+               43BD13/48 request D/E on ZBuild. Hatchery and Lair use
+               distinct IDs for that graphic. Never infer progress from
+               D/E alone: unrelated animations also request those codes. */
+            if(drawn==construction ||
+               (type>=131 && type<=133 && drawn!=*normal &&
+                (drawn==0x67 || drawn==0x68) && (construction==0x67 || construction==0x68) &&
+                (primary[0x16]==0xd || primary[0x16]==0xe)))
+                bits|=S4_VISUAL_CONSTRUCTION;
+        }
     }
     *damage_count=stage4_building_damage_effects(sp);
     if(*damage_count)bits|=S4_VISUAL_DAMAGE;
     return bits;
 }
 static ScapiViewItem scene_view[1700],view_items[1700];
+#if SCAPI_VERSION >= 27
+static WORD scene_view_slots[1700];
+static LONG scene_camera_x,scene_camera_y;
+#endif
 static ScapiSceneTrack scene_tracks[1700];
 static DWORD scene_contact_kind[1700];
 static DWORD scene_epoch,scene_count,contact_serial;
@@ -131,6 +195,12 @@ static void stage5_view_terrain_source(ScapiViewItem *item,BYTE *u,BYTE *sp) {
     item->private_terrain_x=item->private_terrain_y=-1;
     item->private_terrain_domain=(*(DWORD*)(u+0xdc)&4u)?1u:0u;
     if(point_on_screen(x,y)==SC_OK) {
+#if SCAPI_VERSION >= 27
+        if(item->private_type==85) {
+            S4EffectView view;
+            if(!stage4_effect_view(&view) || !stage4_effect_pixel(&view,x,y))return;
+        }
+#endif
         item->private_terrain_x=x;item->private_terrain_y=y;
     }
 }
@@ -178,6 +248,13 @@ static int stage4_view_anchor(BYTE *u,int *ax,int *ay) {
         }
     return 0; /* conservative omission if no unoccluded point was found */
 }
+#if SCAPI_VERSION >= 27
+static DWORD stage4_selected_spell_bits(BYTE *u) {
+    int x,y;
+    if(!panel_visible(u) || !stage4_view_anchor(u,&x,&y))return 0;
+    return stage4_spell_sample(u,*(BYTE**)(u+12))<<S4_SPELL_SHIFT;
+}
+#endif
 static void stage4_contact_hint(BYTE *sp,int *x,int *y) {
     DWORD scale=SCAPI_State.minimap_scale;*x=*y=-1;
     /* Optional coarse output only; never part of contact eligibility.
@@ -230,6 +307,7 @@ static void stage4_view_sample(void) {
         SCAPI_State.dynamic_wait_ms && SCAPI_State.dynamic_wait_ms<0x80000000u;
     int observation_paused=SCAPI_State.pause && !U8(0x6b0cf8);
 #ifdef SCAPI_STAGE5
+    DWORD gatherers=0;
     stage5_buildings_begin(now);
 #endif
     SCAPI_State.scene_address=(DWORD)(uintptr_t)scene_tracks;
@@ -245,6 +323,9 @@ static void stage4_view_sample(void) {
         return;
     }
     scene_count=0;++SCAPI_State.scene_frame_count;
+#if SCAPI_VERSION >= 27
+    scene_camera_x=SCAPI_State.camera_x;scene_camera_y=SCAPI_State.camera_y;
+#endif
 #ifdef SCAPI_STAGE5
     stage5_entity_frame_begin();
 #endif
@@ -259,11 +340,19 @@ static void stage4_view_sample(void) {
 #ifdef SCAPI_STAGE5
         /* All own actors are lawful roster sources even outside the camera.
            Never call the identity tracker for hidden foreign entities. */
-        if(owner==local && type<228)stage5_entity_observe(u,1);
+        if(owner==local && type<228) {
+            DWORD own_id=stage5_entity_observe(u,1);
+            if(type==7 || type==41 || type==64)gatherers+=stage5_harvest_sample(u,local,own_id);
+        }
 #endif
         /* Apply the existing screen-anchor cloak/burrow detection rule before
            tracking, so an undetected unit cannot accrue an offscreen contact. */
         if(owner>=12 || type>=228 || !(sp[12]&mask) ||
+#if SCAPI_VERSION >= 27
+           /* No hangar contents. A stale hit must not start or extend a
+              sighting while either the sprite or its actor is stowed. */
+           ((type==73u || type==85u) && ((sp[14]&0x20u) || (*(DWORD*)(u+0xdc)&0x60u))) ||
+#endif
            ((*(DWORD*)(u+0xdc)&0x300u) && !(*(DWORD*)(u+0xe4)&mask))) {
             if(track->live)stage4_forget(track);continue;
         }
@@ -273,8 +362,17 @@ static void stage4_view_sample(void) {
             track->owner=owner;track->type=type;track->sprite=(DWORD)(uintptr_t)sp;
         }
         rel=owner==local?1:owner>=8?4:(U8(0x50d39c+12*local+owner)?2:3);
-        inside=operable_part(u);
-        if(inside)anchor=stage4_view_anchor(u,&x,&y);
+#if SCAPI_VERSION >= 27
+        if(type==85u) {
+            /* This sprite cannot be returned by HitFn. Keep the ordinary
+               dwell and detection rules and all action gates unchanged. */
+            inside=anchor=stage4_scarab_anchor(sp,&x,&y);
+        } else
+#endif
+        {
+            inside=operable_part(u);
+            if(inside)anchor=stage4_view_anchor(u,&x,&y);
+        }
         if(SCAPI_State.events_enabled &&
            stage4_minimap_contact_eligible(u,sp,type,owner,local,mask)) {
             DWORD kind=rel==3?S4_EVENT_CONTACT:
@@ -317,6 +415,7 @@ static void stage4_view_sample(void) {
             ScapiViewItem *item=&scene_view[scene_count++];
 #if SCAPI_VERSION >= 27
             DWORD damage_effect_count;
+            scene_view_slots[scene_count-1]=(WORD)i;
 #endif
             memset(item,0,sizeof(*item));item->visual=*(WORD*)(sp+8);
             item->x=x;item->y=y;item->relation=rel;
@@ -366,6 +465,7 @@ static void stage4_view_sample(void) {
         }
     }
 #ifdef SCAPI_STAGE5
+    stage5_harvest_frame_end(gatherers);
     stage5_entity_frame_end();
     stage5_buildings_end(now);
 #endif
@@ -382,6 +482,28 @@ static DWORD stage4_view(void) {
     if(!SCAPI_State.view_wait_ms || SCAPI_State.view_wait_ms>=0x80000000u ||
        !SCAPI_State.dynamic_wait_ms || SCAPI_State.dynamic_wait_ms>=0x80000000u)return SC_BAD_ARGUMENT;
     memcpy(view_items,scene_view,scene_count*sizeof(*view_items));
+#if SCAPI_VERSION >= 27
+    stage4_effect_snapshot();
+    if(scene_epoch==SCAPI_State.epoch && scene_camera_x==SCAPI_State.camera_x &&
+       scene_camera_y==SCAPI_State.camera_y) {
+        DWORD i,mask=U32(0x65098c);
+        for(i=0;i<scene_count;++i) {
+            WORD slot=scene_view_slots[i];
+            ScapiSceneTrack *track=&scene_tracks[slot];
+            BYTE *u=AT(0x5b2e68)+slot*0x148u,*sp;
+            if(!track->live || !track->in_camera || !valid_unit(u))continue;
+            sp=*(BYTE**)(u+12);
+            if(track->unique!=u[0xa5] || track->owner!=u[0x4c] ||
+               track->type!=*(WORD*)(u+0x64) || track->sprite!=(DWORD)(uintptr_t)sp ||
+               !(sp[12]&mask) || ((*(DWORD*)(u+0xdc)&0x300u) && !(*(DWORD*)(u+0xe4)&mask)))continue;
+            /* The UI-thread dispatcher sampled this camera and incarnation
+               immediately before the observe-view request. */
+            /* Old view Shields values are DWORD/256 and use only 24 bits.
+               Pack into the response, not the continuously sampled scene. */
+            view_items[i].shields|=stage4_spell_sample(u,sp)<<S4_SPELL_SHIFT;
+        }
+    }
+#endif
     SCAPI_State.view_count=scene_count;return SC_OK;
 }
 #endif

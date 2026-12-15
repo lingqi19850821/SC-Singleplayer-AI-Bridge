@@ -1,4 +1,4 @@
-"""Curated original-game Tips gated only by legally acquired public names.
+"""Curated Tips and separate API guidance gated by delivered public evidence.
 
 Unit gates store only Tip eligibility and source provenance, not another unit
 Catalog. Internal PanelKnowledge names do not prove delivery to the player.
@@ -16,6 +16,7 @@ class TipsRuntime:
         self.db, self._owns = _connect(store)
         scope = getattr(store, 'scope', panel_scope)
         self._tips = json.loads(Path(__file__).with_name('tips_runtime.json').read_text(encoding='utf-8'))['items']
+        self._seen_signals = set()
         for statement in (
             '''CREATE TABLE IF NOT EXISTS tips_reference_v1(tip_id TEXT PRIMARY KEY,payload TEXT NOT NULL)''',
             '''CREATE TABLE IF NOT EXISTS tips_panel_scope_v1(
@@ -138,6 +139,32 @@ class TipsRuntime:
             [(self.profile, tip_id, source_ref, _now()) for tip_id in unlocked])
         self.db.commit()
 
+    def observe_view_signals(self, view, *, source_ref):
+        """Only called for an acknowledged public view. Never infer a launch from a Carrier."""
+        if view.get('status') != 'observed' or view.get('temporal') == 'last_observed_not_current':
+            return
+        if len(self._seen_signals) == 3:
+            return
+        signals = set()
+        fighters = view.get('interceptors')
+        if isinstance(fighters, dict) and any(isinstance(g, dict) and type(g.get('count')) is int
+                                              and g['count'] > 0 for g in fighters.values()):
+            signals.add('API-INTERCEPTORS')
+        rows = view.get('units') or ()
+        for row in rows.values() if isinstance(rows, dict) else rows:
+            if not isinstance(row, dict):
+                continue
+            if row.get('relation') == 'own' and type(row.get('larva_count')) is int:
+                signals.add('API-LARVA')
+            if 'irradiated' in (row.get('visible_states') or ()):
+                signals.add('API-IRRADIATED')
+        fresh = signals - self._seen_signals
+        if fresh:
+            self.db.executemany('INSERT OR IGNORE INTO tips_public_gate_v1 VALUES(?,?,?,?)',
+                                [(self.profile, key, source_ref, _now()) for key in fresh])
+            self.db.commit()
+            self._seen_signals.update(fresh)
+
     def pending(self, *, limit, text_budget_bytes, capabilities=(), startup_only=False):
         """Budgeted offers. Only acknowledge after the response reaches the player.
 
@@ -164,13 +191,15 @@ class TipsRuntime:
                 continue
             if startup_only and tip['gate'] != 'startup':
                 continue
+            if tip['gate'] == 'visible_signal' and tip['id'] not in public_gates:
+                continue
             if tip['gate'] == 'any_known_name' and tip['id'] not in public_gates and not any(
                     name.casefold() in known for name in tip['button_names']):
                 continue
             candidates.append(tip)
         chosen = candidates[:limit]
         items = [dict(id=t['id'], source_ids=t['source_ids'], text=t['text'],
-                      source_kind='user_selected_original_game_tip',
+                      source_kind=t.get('source_kind','user_selected_original_game_tip'),
                       effect_runtime_verified=False) for t in chosen]
         required = _bytes(items)
         if required > text_budget_bytes:

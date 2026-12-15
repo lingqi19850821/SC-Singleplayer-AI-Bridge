@@ -1,4 +1,4 @@
-"""Owned-session v61 withdrawal, plus an independent read-only verifier.
+"""Owned-session v63 withdrawal, plus an independent read-only verifier.
 
 Prior fixed and per-episode candidates remain recognized for cleanup and verification.
 
@@ -7,19 +7,27 @@ action. Call only from the authorized host worker with its already owned
 Client and fresh run evidence. This module never installs or unloads a DLL,
 closes a process, changes pause state, clears faults or fabricates ACKs.
 
-The 73-span inventory / five ping ABI spans and zero fields are reused from
+The original 73 spans, five ping ABI spans and zero fields come from
 evidence/minimap-ping-live-20261114/{prepare_runtime,verify_closeout}.py.
+The visible-death capture site extends the restoration inventory to 74.
 Read the original bytes, process identity and flags for each run.
 """
 from copy import deepcopy
+import ntpath
+import os
 from pathlib import Path, PureWindowsPath
 import struct
 from tools.native_episode_artifacts import approved_episode_candidate
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = 'D:/Starcraft/starcraft.exe'
-CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll').resolve()).replace('\\', '/')
-NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_next_episode.dll').resolve()).replace('\\', '/')
+DEFAULT_GAME = 'D:/Starcraft/starcraft.exe'
+GAME = DEFAULT_GAME
+CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v63_selected_path.dll').resolve()).replace('\\', '/')
+NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v63_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V62_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v62_selected_path.dll').resolve()).replace('\\', '/')
+PRIOR_V62_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v62_next_episode.dll').resolve()).replace('\\', '/')
+PRIOR_V61_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll').resolve()).replace('\\', '/')
+PRIOR_V61_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V60_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v60_offscreen_alerts.dll').resolve()).replace('\\', '/')
 PRIOR_V60_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v60_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V59_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v59_placement_alerts.dll').resolve()).replace('\\', '/')
@@ -42,7 +50,9 @@ PRIOR_V51_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_perception_fixe
 PRIOR_V51_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V49_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll').resolve()).replace('\\', '/')
 PRIOR_V49_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll').resolve()).replace('\\', '/')
-PRIOR_CANDIDATES = (PRIOR_V60_CANDIDATE, PRIOR_V60_NEXT_CANDIDATE,
+PRIOR_CANDIDATES = (PRIOR_V62_CANDIDATE, PRIOR_V62_NEXT_CANDIDATE,
+                    PRIOR_V61_CANDIDATE, PRIOR_V61_NEXT_CANDIDATE,
+                    PRIOR_V60_CANDIDATE, PRIOR_V60_NEXT_CANDIDATE,
                     PRIOR_V59_CANDIDATE, PRIOR_V59_NEXT_CANDIDATE,
                     PRIOR_V58_CANDIDATE, PRIOR_V58_NEXT_CANDIDATE,
                     PRIOR_V57_CANDIDATE, PRIOR_V57_NEXT_CANDIDATE,
@@ -56,6 +66,14 @@ PRIOR_CANDIDATES = (PRIOR_V60_CANDIDATE, PRIOR_V60_NEXT_CANDIDATE,
 ALLOWED_CANDIDATES = (CANDIDATE, NEXT_CANDIDATE) + PRIOR_CANDIDATES
 
 
+def game_path(explicit=None):
+    """Resolve the bound game at call time: explicit, env, then default."""
+    from scapi.game_install import resolve_game_executable
+    if explicit is None:
+        explicit = os.environ.get('SCAPI_GAME_EXE', DEFAULT_GAME)
+    return resolve_game_executable(explicit)
+
+
 def approved_candidate(candidate):
     return (_path(candidate) in {_path(p) for p in ALLOWED_CANDIDATES} or
             approved_episode_candidate(candidate))
@@ -64,7 +82,7 @@ ZERO_FIELDS = ('enable_actions', 'hook_installed', 'events_enabled', 'event_hook
 V49_SPANS = (
     (0x405070,64),(0x40ca50,960),(0x40ce10,1452),(0x40d500,800),(0x410669,7),
     (0x411e40,43),(0x418f00,87),(0x418f60,131),(0x41a0e0,8),(0x41a7c3,8),
-    (0x41ab52,8),(0x41dd50,32),(0x41e010,308),(0x41e200,64),(0x421ff8,76),
+    (0x41a922,7),(0x41ab52,8),(0x41dd50,32),(0x41e010,308),(0x41e200,64),(0x421ff8,76),
     (0x424660,32),(0x424940,151),(0x424b20,62),(0x424b80,51),(0x425390,62),
     (0x42bba0,176),(0x42d000,256),(0x433fe0,373),(0x435237,25),(0x43547a,14),
     (0x43548f,6),(0x4354b0,4),(0x43aaa0,163),(0x43ab50,306),(0x43b220,122),
@@ -95,7 +113,7 @@ def _require(condition, reason):
 
 
 def _path(value):
-    return str(PureWindowsPath(value)).casefold()
+    return ntpath.normcase(ntpath.normpath(str(PureWindowsPath(value)))).casefold()
 
 
 def _binding(binding):
@@ -109,14 +127,14 @@ def _same_binding(actual, expected):
     _require(all(actual.get(key)==expected[key] for key in BINDING_KEYS), 'receipt_binding_changed')
 
 
-def _process(process, binding):
+def _process(process, binding, *, game=None):
     _require(process.get('pid')==binding['pid'] and
              process.get('creation_time_filetime')==binding['process_creation'] and
-             _path(process.get('path',''))==_path(GAME), 'process_identity_changed')
+             _path(process.get('path',''))==_path(game_path(game)), 'process_identity_changed')
 
 
-def _scope(client, binding, *, allow_inflight=False):
-    _process(client.reader.metadata(), binding)
+def _scope(client, binding, *, allow_inflight=False, game=None):
+    _process(client.reader.metadata(), binding, game=game)
     _require(_path(str(client.dll_path))==_path(binding['candidate']) and
              client.protocol_version==27, 'transport_candidate_changed')
     state=client.peek()
@@ -133,18 +151,18 @@ def _scope(client, binding, *, allow_inflight=False):
     return state
 
 
-def validate_original_snapshot(binding, original):
+def validate_original_snapshot(binding, original, *, game=None):
     """Reject absent/partial/other-run snapshots before any mutation."""
     _require(isinstance(binding,dict) and isinstance(original,dict),'original_snapshot_and_binding_required')
     _binding(binding)
-    _process(original.get('process',{}), binding)
+    _process(original.get('process',{}), binding, game=game)
     _require(original.get('run_id')==binding['run_id'] and
              _path(original.get('pinned_dll',''))==_path(binding['candidate']) and
              original.get('protocol')==27 and original.get('state_bytes')==676 and
              original.get('captured_before_install') is True, 'fresh_original_snapshot_required')
     rows=original.get('code_matches',[])
     keys=[(int(row['va'],16),row['bytes']) for row in rows]
-    _require(len(keys)==73 and set(keys)==set(V49_SPANS), 'complete_v49_73_spans_required')
+    _require(len(keys)==len(V49_SPANS) and set(keys)==set(V49_SPANS), 'complete_original_spans_required')
     for row in rows:
         _require(row.get('matched') is True and len(bytes.fromhex(row['expected_hex']))==row['bytes'],
                  'original_bytes_missing_or_not_confirmed')
@@ -191,12 +209,12 @@ def _inventory_issues(residents, client, binding, original, *, all_inert):
     return issues
 
 
-def validate_quiescence(binding, receipt):
+def validate_quiescence(binding, receipt, *, game=None):
     _same_binding(receipt.get('binding',{}),binding)
     _require(receipt.get('actions_frozen') is True and receipt.get('inflight_actions')==0,
              'host_actions_not_quiescent')
     collector=receipt.get('collector',{})
-    _process(collector.get('process',{}),binding)
+    _process(collector.get('process',{}),binding,game=game)
     native,persisted=collector.get('native_status',{}),collector.get('persisted',{})
     _require(collector.get('running') is False and not collector.get('error') and
              not collector.get('cleanup_error') and collector.get('capture_stop_result')=='ok' and
@@ -272,19 +290,19 @@ def read_current_inventory(client):
 
 
 def verify_native_cleanup(client, *, binding, original, quiescence, drained,
-                          inventory_reader=read_current_inventory):
+                          inventory_reader=read_current_inventory, game=None):
     """Independent read-only check; also usable after an unknown request result.
 
     Uses no request(), arm(), ACK, external process exit or API.close(). Missing
     evidence raises CleanupBlocked; mismatches return fully_withdrawn:false.
     """
-    validate_original_snapshot(binding,original)
-    validate_quiescence(binding,quiescence)
+    validate_original_snapshot(binding,original,game=game)
+    validate_quiescence(binding,quiescence,game=game)
     _same_binding(drained.get('binding',{}),binding)
     _require(drained.get('building_worker_closed') is True and
              drained.get('building_flushed') is True and
              drained.get('completed_delivery_pending')==0, 'host_observations_not_drained')
-    state=_scope(client,binding)
+    state=_scope(client,binding,game=game)
     issues=[]
     # A zero hook flag alone can follow a native restoration failure. Require
     # the completed native SC_DETACH result too (16 = SC_DETACHED), including
@@ -319,7 +337,7 @@ def verify_native_cleanup(client, *, binding, original, quiescence, drained,
                 h[3]!=state.get('building_capacity') or h[6] or h[7] or
                 h[5]!=h[4]+1 or state.get('building_ack')!=h[5]):
             issues.append('live_building_ring_not_drained_or_fault_free')
-    after=_scope(client,binding)
+    after=_scope(client,binding,game=game)
     if any(after.get(key)!=state.get(key) for key in ZERO_FIELDS+('action_count','serial','completed_serial')):
         issues.append('native_state_changed_during_verification')
     return {'binding':deepcopy(binding),'fully_withdrawn':not issues,'issues':issues,
@@ -334,8 +352,9 @@ class NativeCleanupAttempt:
     The host must retain/log this attempt across its worker messages. An unknown
     publication must never be retried by constructing a replacement attempt.
     """
-    def __init__(self, *, binding, original):
+    def __init__(self, *, binding, original, game=None):
         self.binding,self.original=deepcopy(binding),deepcopy(original)
+        self.game=game
         self.attempted=False
 
     def execute(self, client, *, quiescence, drain_after_stop,
@@ -347,40 +366,40 @@ class NativeCleanupAttempt:
         owns_mutex=False
         try:
             _require(callable(drain_after_stop) and callable(inventory_reader),'owned_cleanup_callbacks_required')
-            validate_original_snapshot(self.binding,self.original)
-            validate_quiescence(self.binding,quiescence)
-            _scope(client,self.binding)
+            validate_original_snapshot(self.binding,self.original,game=self.game)
+            validate_quiescence(self.binding,quiescence,game=self.game)
+            _scope(client,self.binding,game=self.game)
             wait=client.api.k.WaitForSingleObject(client.mutex,0)
             _require(wait in (0,0x80),'mailbox_mutex_busy_unpublished')
             owns_mutex=True
             # Windows mutex ownership is recursive on this host worker thread;
             # existing arm/request acquire and release their nested ownership.
             # Keep the outer lease through binding checks and final reads.
-            before=_scope(client,self.binding)
+            before=_scope(client,self.binding,game=self.game)
             _require(before.get('hook_installed')==1,'detach_already_absent_inspect_read_only')
             _require(not _inventory_issues(inventory_reader(client),client,self.binding,self.original,all_inert=False),
                      'current_resident_inventory_or_prior_activity_changed')
             self.attempted=True
             client.arm(False)
-            report['operations'].append({'operation':'disarm','confirmed':not _scope(client,self.binding)['enable_actions']})
+            report['operations'].append({'operation':'disarm','confirmed':not _scope(client,self.binding,game=self.game)['enable_actions']})
             _require(report['operations'][-1]['confirmed'],'disarm_unconfirmed')
             for operation,fields in (('capture-stop',('events_enabled','event_hooks')),
                                      ('building-stop',('building_enabled',)),('detach',('hook_installed',))):
-                current=_scope(client,self.binding)
+                current=_scope(client,self.binding,game=self.game)
                 if operation=='detach':
                     drained=drain_after_stop(client,deepcopy(self.binding))
                     _same_binding(drained.get('binding',{}),self.binding)
                     _require(drained.get('building_worker_closed') is True and
                              drained.get('building_flushed') is True and
                              drained.get('completed_delivery_pending')==0,'host_observations_not_drained')
-                    current=_scope(client,self.binding)
+                    current=_scope(client,self.binding,game=self.game)
                 if any(current.get(key) for key in fields):
                     reply=client.request(operation,epoch=self.binding['epoch'])
                     report['operations'].append({'operation':operation,'result':reply.get('result')})
                     _require(reply.get('result')==('detached' if operation=='detach' else 'ok'),
                              operation+'_unconfirmed')
             proof=verify_native_cleanup(client,binding=self.binding,original=self.original,
-                quiescence=quiescence,drained=drained,inventory_reader=inventory_reader)
+                quiescence=quiescence,drained=drained,inventory_reader=inventory_reader,game=self.game)
             if proof['after']['action_count']!=before['action_count']:
                 proof['issues'].append('player_action_executed_during_cleanup');proof['fully_withdrawn']=False
             report.update(status='verified' if proof['fully_withdrawn'] else 'verification_failed',

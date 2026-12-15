@@ -20,7 +20,13 @@ from tools.stage2_readprobe import WinAPI, WinReader, MODULEENTRY32W, ProbeError
 
 ROOT=Path(__file__).resolve().parents[1]
 DLL=ROOT/'build/stage3/scapi_stage3_v5.dll'
-ALLOWED=(Path('D:/Starcraft/starcraft.exe'),)
+
+
+def resolve_target(target=None):
+    """Resolve the selected starcraft.exe without import-time environment capture."""
+    from scapi.game_install import resolve_game_executable
+    return Path(resolve_game_executable(target))
+
 FIELDS='''magic version bytes state serial operation expected_epoch expected_selection
 x y enable_actions result completed_serial hook_installed game_base ui_thread
 observed_thread all_calls site_calls other_thread_calls reentries epoch active pause
@@ -75,12 +81,14 @@ class Client:
     operations=OPS
     result_names=RESULTS
 
-    def __init__(self,pid):
-        self.api=WinAPI(); self.reader=WinReader(self.api,pid)
+    def __init__(self,pid,expected_path=None):
+        expected=resolve_target(expected_path)
+        self.expected_path=expected
+        self.api=WinAPI(target=expected); self.reader=WinReader(self.api,pid)
         self.writer=None; self.mutex=None
         try:
             self.process=self.reader.metadata()
-            if path_key(self.process['path']) not in {path_key(p) for p in ALLOWED}:
+            if path_key(self.process['path']) != path_key(expected):
                 raise ValueError('unapproved target path')
             h=self.api.snapshot(0x18,pid); found=set()
             try:
@@ -96,6 +104,8 @@ class Client:
             if rva+C.sizeof(self.state_type)>size:raise ValueError('mailbox outside DLL')
             self.address=base+rva
             self.peek()
+            bind=getattr(self,'_bind_optional_tables',None)
+            if bind is not None:bind(base,size)
             k=self.api.k
             k.WriteProcessMemory.argtypes=[W.HANDLE,C.c_void_p,C.c_void_p,C.c_size_t,C.POINTER(C.c_size_t)]
             k.WriteProcessMemory.restype=W.BOOL
@@ -114,7 +124,7 @@ class Client:
             if not self.mutex:raise self.api.failure('CreateMutexW')
             # This helper waits for the actual game, independently of API.close().
             from scapi.cursor_recovery import arm_game_exit_cursor_reset
-            try:self.cursor_exit_watch=arm_game_exit_cursor_reset(self.process)
+            try:self.cursor_exit_watch=arm_game_exit_cursor_reset(self.process,game=expected)
             except Exception as error:
                 self.cursor_exit_watch={'status':'unavailable','reason':str(error)}
                 warnings.warn('game-exit cursor recovery unavailable: '+str(error), RuntimeWarning)
@@ -188,6 +198,12 @@ class Client:
             while time.perf_counter()-started<timeout:
                 after=self.peek()
                 if after['state']==3 and after['completed_serial']==serial:
+                    # A following probe overwrites finished_tick. Bind this
+                    # private marker to the actual charged public action now.
+                    request_id=getattr(self,'_audit_public_request_id',None)
+                    if (request_id is not None and before['epoch']==after['epoch']==epoch
+                            and after['action_count']==(before['action_count']+1)&0xffffffff):
+                        self._completed_action=(request_id,epoch,after['action_count'],after['finished_tick'])
                     return {'operation':op,'serial':serial,'result':self.result_names[after['result']] if after['result']<len(self.result_names) else 'unknown',
                             'elapsed_ms':round((time.perf_counter()-started)*1000,3),
                             'requested':{'x':x,'y':y,'x2':x2,'y2':y2,'add':add,'epoch':epoch,'selection_generation':selection},

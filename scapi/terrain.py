@@ -53,7 +53,7 @@ def terrain_view(api,*,tile_budget):
     result=api._request('terrain-view',0,0,api._epoch)
     return terrain_from_reply(api,result,tile_budget=tile_budget)
 
-def terrain_from_reply(api,result,*,tile_budget):
+def terrain_from_reply(api,result,*,tile_budget,metadata_only=False):
     """Decode the terrain attachment committed by observe-view's same request."""
     if type(tile_budget) is not int or tile_budget<1:raise ValueError('positive tile_budget required')
     raw,error,state=_buffer(api,result,'terrain',TERRAIN_HEADER)
@@ -93,6 +93,20 @@ def terrain_from_reply(api,result,*,tile_budget):
             base['fog_semantics']='static_ground_retained; creep_is_last_observed_until_visible_refresh; dynamic_occupancy_not_current'
     if not h[12]:return base
     if count>tile_budget:return {**base,'status':'larger_observation_budget_required','required_tiles':count}
+    base['placement_addon_offset']={'x':h[14],'y':h[15]}
+    if metadata_only:
+        # Unit refreshes also replace current placement metadata. Read the
+        # actual power bits in this same snapshot so a skipped geometry scan
+        # neither deletes a valid overlay nor keeps an obsolete one alive.
+        from .terrain_reference import _placement_power
+        power=[]
+        for x,y,flags in struct.iter_unpack('<III%dx' % (cell_bytes-12),memoryview(raw)[header:]):
+            if flags&~(131071 if api._client.protocol_version>=21 else 32767):
+                raise RuntimeError('unsupported terrain flags')
+            if flags&32:
+                power.append({'x':x,'y':y,'power':bool(flags&64)})
+        _placement_power(base,power)
+        return base
     cells=[]
     for i in range(count):
         fields=struct.unpack_from('<9I' if h[1]==4 else '<8I' if h[1]==3 else '<7I' if semantic else '<5I',raw,header+i*cell_bytes)
@@ -145,7 +159,6 @@ def terrain_from_reply(api,result,*,tile_budget):
         cells.append(cell)
     base['cells']=cells
     base['occupancy_semantics']='positive_observed_ground_collision_overlap; absence_does_not_prove_clear'
-    base['placement_addon_offset']={'x':h[14],'y':h[15]}
     return base
 
 def placement_preview(api,ticket,x,y,*,anchor='main_building_top_left'):

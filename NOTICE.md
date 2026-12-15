@@ -31,8 +31,8 @@ BWAPI 4.4.0 served as an upstream technical reference for *StarCraft* terrain, b
 
 ## Standalone Repository Scope and Redistributor Note
 
-This standalone checkout packages the `Stage5` Python API, the x86 native bridge (`v61 / ABI 27` default, plus optional `v50 / ABI 28` visible-phase diagnostic sources), and offline build, episode-image, event-collection, and native-cleanup utilities. It excludes any compiler binary, game installation, GUI host, or model runtime:
+This standalone checkout packages the `Stage5` Python API, the x86 native bridge (`v63 / ABI 27` default, plus optional `v50 / ABI 28` visible-phase diagnostic sources), and offline build, episode-image, event-collection, and native-cleanup utilities. It excludes any compiler binary, game installation, GUI host, or model runtime:
 
 - `tools/build_native.py` and `tools/native_episode_artifacts.py` compile native artifacts offline using a caller-supplied 32-bit TinyCC (`--tcc` or `SCAPI_TCC`) without launching or attaching to the game.
-- The native loader enforces an exact compiled DLL path and target game allowlist (`D:/Starcraft/starcraft.exe`).
+- The native loader enforces an exact compiled DLL path allowlist and exact match against the host-selected `StarCraft.exe` local drive path.
 - Redistributors who bundle a compiler, Python runtime, or host application alongside this repository are responsible for complying with the licenses of those bundled components.

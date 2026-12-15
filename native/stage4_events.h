@@ -8,6 +8,7 @@
 static ScapiCodeHook text_hook,attack_hook,research_hook,upgrade_hook;
 #ifdef SCAPI_STAGE5
 static ScapiCodeHook notification_hook,weapon_damage_hook,weapon_melee_hook,weapon_bullet_hook,nuclear_warning_hook,minimap_ping_hook;
+static ScapiCodeHook visible_death_hook;
 #endif
 static ScapiEventHeader *event_stream;
 
@@ -108,7 +109,8 @@ static void stage4_events_flags(void) {
 #ifdef SCAPI_STAGE5
                            |(notification_hook.installed?16u:0u)|(weapon_damage_hook.installed?32u:0u)|
                            (weapon_melee_hook.installed?64u:0u)|(weapon_bullet_hook.installed?128u:0u)|
-                           (nuclear_warning_hook.installed?256u:0u)|(minimap_ping_hook.installed?512u:0u)
+                           (nuclear_warning_hook.installed?256u:0u)|(minimap_ping_hook.installed?512u:0u)|
+                           (visible_death_hook.installed?1024u:0u)
 #endif
                            ;
 }
@@ -145,11 +147,13 @@ static DWORD stage4_publish(DWORD kind,int x,int y,DWORD token) {
 #ifdef SCAPI_STAGE5
 #include "stage5_minimap_ping.h"
 #include "stage5_weapon_feedback.h"
+#include "stage5_visible_death.h"
 #endif
 static void __cdecl stage4_event_callback(DWORD kind,ScapiHookRegisters *r) {
     if(!stage4_event_ready())return;
 #ifdef SCAPI_STAGE5
     if(kind==S5_EVENT_MINIMAP_PING) {stage5_minimap_ping_capture(r);return;}
+    if(kind==S5_EVENT_VISIBLE_DEATH) {stage5_visible_death((BYTE*)(uintptr_t)r->edi);return;}
     if(kind==S5_EVENT_NUCLEAR_WARNING) {
         /* 46966B is after the native local-player and UI-context display gates.
            The warning and other HUD text share this one display path. This
@@ -286,6 +290,7 @@ static DWORD stage4_events_stop(void) {
     if(research_hook.installed && scapi_hook_remove(&research_hook)!=SC_HOOK_OK)result=SC_UNINITIALIZED;
     if(upgrade_hook.installed && scapi_hook_remove(&upgrade_hook)!=SC_HOOK_OK)result=SC_UNINITIALIZED;
 #ifdef SCAPI_STAGE5
+    if(visible_death_hook.installed && scapi_hook_remove(&visible_death_hook)!=SC_HOOK_OK)result=SC_UNINITIALIZED;
     if(minimap_ping_hook.installed && scapi_hook_remove(&minimap_ping_hook)!=SC_HOOK_OK)result=SC_UNINITIALIZED;
     if(nuclear_warning_hook.installed && scapi_hook_remove(&nuclear_warning_hook)!=SC_HOOK_OK)result=SC_UNINITIALIZED;
     stage5_nuclear_reset();
@@ -331,7 +336,7 @@ static DWORD stage4_events_request(void) {
     if(!readable(AT(0x4a96dd),sizeof(notification_prefix)) ||
        memcmp(AT(0x4a96dd),notification_prefix,sizeof(notification_prefix)) ||
        !stage5_completion_abi_valid() || !stage5_weapon_abi_valid() ||
-       !stage5_nuclear_abi_valid() || !stage5_minimap_ping_abi_valid() ||
+       !stage5_nuclear_abi_valid() || !stage5_minimap_ping_abi_valid() || !stage5_death_abi_valid() ||
        !readable(AT(0x46bcf6),sizeof(stage5_minimap_ping_prefix)) ||
        memcmp(AT(0x46bcf6),stage5_minimap_ping_prefix,sizeof(stage5_minimap_ping_prefix)) ||
        !readable(AT(0x46966b),sizeof(nuclear_warning_prefix)) ||
@@ -366,6 +371,8 @@ static DWORD stage4_events_request(void) {
         result=scapi_hook_install(&nuclear_warning_hook,AT(0x46966b),nuclear_warning_prefix,sizeof(nuclear_warning_prefix),S5_EVENT_NUCLEAR_WARNING,stage4_event_callback);
     if(result==SC_HOOK_OK)
         result=scapi_hook_install(&minimap_ping_hook,AT(0x46bcf6),stage5_minimap_ping_prefix,sizeof(stage5_minimap_ping_prefix),S5_EVENT_MINIMAP_PING,stage4_event_callback);
+    if(result==SC_HOOK_OK)
+        result=scapi_hook_install(&visible_death_hook,AT(0x41a922),stage5_death_prefix,sizeof(stage5_death_prefix),S5_EVENT_VISIBLE_DEATH,stage4_event_callback);
 #endif
     stage4_events_flags();
     if(result!=SC_HOOK_OK) {stage4_events_stop();SCAPI_State.events_fault=0x100u+result;return SC_UNINITIALIZED;}

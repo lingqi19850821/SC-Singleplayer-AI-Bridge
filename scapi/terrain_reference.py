@@ -623,6 +623,13 @@ class TerrainReference:
                 'next_cursor':self._cursor(query,rows[limit-1][0],rows[limit-1][1]) if more else None}
 
 
+def _placement_power(terrain, power):
+    if power:
+        terrain['placement_power_observation']={'selection_generation':terrain.get('selection_generation'),
+            'target_generation':terrain.get('target_generation'),'observed_tick_ms':terrain.get('observed_tick_ms'),
+            'cells':power,'temporal':'current_placement_observation'}
+
+
 def project_automatic_view(view):
     """Automatic wire keeps UI metadata; fixed map lives in SQLite.
 
@@ -636,10 +643,7 @@ def project_automatic_view(view):
         terrain['reference_source']='terrain'
         power=[{'x':cell['x'],'y':cell['y'],'power':cell['power_for_current_placement']}
                for cell in cells if type(cell.get('power_for_current_placement')) is bool]
-        if power:
-            terrain['placement_power_observation']={'selection_generation':terrain.get('selection_generation'),
-                'target_generation':terrain.get('target_generation'),'observed_tick_ms':terrain.get('observed_tick_ms'),
-                'cells':power,'temporal':'current_placement_observation'}
+        _placement_power(terrain,power)
     units=result.get('units',[])
     for unit in units.values() if isinstance(units,dict) else units:
         for key in ('ground_elevation','underlying_ground_elevation','terrain_sample_position',

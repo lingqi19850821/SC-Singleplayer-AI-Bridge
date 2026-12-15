@@ -1,4 +1,4 @@
-"""Episode-specific immutable v61 identities; v60/v59/v58/v57/v56/v55/v54/v53/v52/v51/v49 episodes stay recognizable.
+"""Episode-specific immutable v63 identities; v62/v61/v60/v59/v58/v57/v56/v55/v54/v53/v52/v51/v49 episodes stay recognizable.
 
 Import performs no work. The bridge exports a per-image mailbox and uses
 per-image private buffers. It has no named shared mapping. The process/creation
@@ -14,8 +14,12 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 EPISODE_ROOT = ROOT / 'build/stage5/episodes'
-TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll'
-NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v61_next_episode.dll'
+TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v63_selected_path.dll'
+NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v63_next_episode.dll'
+LEGACY_V62_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v62_selected_path.dll'
+LEGACY_V62_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v62_next_episode.dll'
+LEGACY_V61_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll'
+LEGACY_V61_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v61_next_episode.dll'
 LEGACY_V60_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v60_offscreen_alerts.dll'
 LEGACY_V60_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v60_next_episode.dll'
 LEGACY_V59_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v59_placement_alerts.dll'
@@ -38,7 +42,9 @@ LEGACY_V51_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_perception_fixes.dll
 LEGACY_V51_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll'
 LEGACY_V49_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll'
 LEGACY_V49_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll'
-PRIOR_CANDIDATES = (LEGACY_V60_TEMPLATE, LEGACY_V60_NEXT_TEMPLATE,
+PRIOR_CANDIDATES = (LEGACY_V62_TEMPLATE, LEGACY_V62_NEXT_TEMPLATE,
+                    LEGACY_V61_TEMPLATE, LEGACY_V61_NEXT_TEMPLATE,
+                    LEGACY_V60_TEMPLATE, LEGACY_V60_NEXT_TEMPLATE,
                     LEGACY_V59_TEMPLATE, LEGACY_V59_NEXT_TEMPLATE,
                     LEGACY_V58_TEMPLATE, LEGACY_V58_NEXT_TEMPLATE,
                     LEGACY_V57_TEMPLATE, LEGACY_V57_NEXT_TEMPLATE,
@@ -49,8 +55,12 @@ PRIOR_CANDIDATES = (LEGACY_V60_TEMPLATE, LEGACY_V60_NEXT_TEMPLATE,
                     LEGACY_V52_TEMPLATE, LEGACY_V52_NEXT_TEMPLATE,
                     LEGACY_V51_TEMPLATE, LEGACY_V51_NEXT_TEMPLATE,
                     LEGACY_V49_TEMPLATE, LEGACY_V49_NEXT_TEMPLATE)
-FIXED_V61_LOADERS = ((TEMPLATE, ROOT / 'build/stage5/stage5_loader_v61_gas_depletion.exe'),
-                     (NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v61_next_episode.exe'))
+FIXED_V63_LOADERS = ((TEMPLATE, ROOT / 'build/stage5/stage5_loader_v63_selected_path.exe'),
+                     (NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v63_next_episode.exe'))
+FIXED_V62_LOADERS = ((LEGACY_V62_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v62_selected_path.exe'),
+                     (LEGACY_V62_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v62_next_episode.exe'))
+FIXED_V61_LOADERS = ((LEGACY_V61_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v61_gas_depletion.exe'),
+                     (LEGACY_V61_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v61_next_episode.exe'))
 FIXED_V60_LOADERS = ((LEGACY_V60_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v60_offscreen_alerts.exe'),
                      (LEGACY_V60_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v60_next_episode.exe'))
 FIXED_V59_LOADERS = ((LEGACY_V59_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v59_placement_alerts.exe'),
@@ -85,6 +95,13 @@ def _key(path):
     return str(PureWindowsPath(path)).casefold()
 
 
+def _wide_path_literal(path):
+    """ASCII-only C wide literal for TCC command lines with spaces or CJK."""
+    units = str(PureWindowsPath(path)).encode('utf-16le')
+    return 'L"' + ''.join('\\x%04x' % int.from_bytes(units[i:i + 2], 'little')
+                          for i in range(0, len(units), 2)) + '"'
+
+
 def _plain_chain(path):
     # Inspect lexical ancestors before resolve: resolving first hides junctions.
     path = Path(os.path.abspath(path))
@@ -105,8 +122,32 @@ def _version_paths(version, token):
             directory / ('stage5_loader_' + version + '_episode_' + token + '.exe'))
 
 
+def fits_win32_path(path):
+    # The loader counts WCHARs and needs room for the terminator.
+    return len(str(PureWindowsPath(path)).encode('utf-16le')) < 260 * 2
+
+
+def _current_layouts(token):
+    original = _version_paths('v63', token)
+    yield original
+    if not all(map(fits_win32_path, original[1:])):
+        # Keep the full image identity, scapi_ inventory prefix and exclusive
+        # directory. Only the descriptive part of each name is redundant.
+        directory = original[0]
+        stem = 'scapi_' + token
+        yield directory, directory / (stem + '.dll'), directory / (stem + '.exe')
+
+
 def _paths(token):
-    return _version_paths('v61', token)
+    for layout in _current_layouts(token):
+        if all(map(fits_win32_path, layout[1:])):
+            return layout
+    raise ValueError('Episode files exceed the Win32 path limit. Rebuild in a shorter API directory.')
+
+
+def check_episode_paths():
+    """Check future generated names without allocating an identity or files."""
+    _paths('0' * 32)
 
 
 def _legacy_v56_paths(token):
@@ -145,7 +186,10 @@ def _legacy_v49_paths(token):
 
 
 def _episode_paths(token):
-    directory, dll, loader = _paths(token)
+    # Recognition is independent of whether a new build would fit here.
+    current = tuple((*layout, TEMPLATE) for layout in _current_layouts(token))
+    legacy62 = _version_paths('v62', token)
+    legacy61 = _version_paths('v61', token)
     legacy60 = _version_paths('v60', token)
     legacy59 = _version_paths('v59', token)
     legacy58 = _version_paths('v58', token)
@@ -157,7 +201,9 @@ def _episode_paths(token):
     legacy52 = _legacy_v52_paths(token)
     legacy51 = _legacy_v51_paths(token)
     legacy49 = _legacy_v49_paths(token)
-    return ((directory, dll, loader, TEMPLATE),
+    return (*current,
+            (*legacy62, LEGACY_V62_TEMPLATE),
+            (*legacy61, LEGACY_V61_TEMPLATE),
             (*legacy60, LEGACY_V60_TEMPLATE),
             (*legacy59, LEGACY_V59_TEMPLATE),
             (*legacy58, LEGACY_V58_TEMPLATE),
@@ -224,8 +270,16 @@ def _fixed_loader(loader, loaders, template, version):
     return None
 
 
+def _fixed_v63_loader(loader):
+    return _fixed_loader(loader, FIXED_V63_LOADERS, TEMPLATE, 'v63')
+
+
+def _fixed_v62_loader(loader):
+    return _fixed_loader(loader, FIXED_V62_LOADERS, LEGACY_V62_TEMPLATE, 'v62')
+
+
 def _fixed_v61_loader(loader):
-    return _fixed_loader(loader, FIXED_V61_LOADERS, TEMPLATE, 'v61')
+    return _fixed_loader(loader, FIXED_V61_LOADERS, LEGACY_V61_TEMPLATE, 'v61')
 
 
 def _fixed_v60_loader(loader):
@@ -271,7 +325,7 @@ def approved_episode_candidate(candidate):
 def approved_episode_loader(loader):
     try:
         path = Path(os.path.abspath(loader))
-        for recognize in (_fixed_v61_loader, _fixed_v60_loader, _fixed_v59_loader, _fixed_v58_loader, _fixed_v57_loader, _fixed_v56_loader, _fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
+        for recognize in (_fixed_v63_loader, _fixed_v62_loader, _fixed_v61_loader, _fixed_v60_loader, _fixed_v59_loader, _fixed_v58_loader, _fixed_v57_loader, _fixed_v56_loader, _fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
             fixed = recognize(path)
             if fixed is not None:
                 return fixed
@@ -295,13 +349,13 @@ def build_episode_candidate(*, compiler=None):
     if not configured:
         raise ValueError('explicit compiler or SCAPI_TCC required')
     compiler = _plain_chain(configured).resolve(strict=True)
+    directory, dll, loader = _paths(secrets.token_hex(16))
     _plain_chain(EPISODE_ROOT); _plain_chain(TEMPLATE); _plain_chain(compiler); _plain_chain(SOURCE)
     EPISODE_ROOT.mkdir(parents=True, exist_ok=True)
-    directory, dll, loader = _paths(secrets.token_hex(16))
     directory.mkdir(exist_ok=False)
     with dll.open('xb') as stream:
         stream.write(TEMPLATE.read_bytes())
-    define = '-DSCAPI_STAGE5_DLL_PATH=L"' + str(PureWindowsPath(dll)).replace('\\', '\\\\') + '"'
+    define = '-DSCAPI_STAGE5_DLL_PATH=' + _wide_path_literal(dll)
     result = subprocess.run([str(compiler), '-Wall', '-Werror', define, str(SOURCE), '-o', str(loader), '-luser32'],
                             capture_output=True, text=True, timeout=30)
     (directory / 'build-result.json').write_text(json.dumps({'returncode': result.returncode,

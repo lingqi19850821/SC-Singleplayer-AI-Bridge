@@ -10,6 +10,8 @@ from pathlib import Path
 import secrets
 import sqlite3
 
+from .player_slots import public_player_slot
+
 KNOWLEDGE_MODES = frozenset(('official_standard', 'isolated_scope'))
 RESOURCE_KINDS = frozenset((176, 177, 178, 188))
 CRITTER_KINDS = frozenset((89, 90, 93, 94, 95, 96))
@@ -753,7 +755,7 @@ class PanelKnowledge:
         """Single sparse truth for an unlearned public row; never preloads."""
         if incomplete_building or not has_health:
             return False
-        if kind in RESOURCE_KINDS or kind in CRITTER_KINDS:
+        if kind in (73,85) or kind in RESOURCE_KINDS or kind in CRITTER_KINDS:
             return False
         if not self.is_stats_known(kind):
             return True
@@ -818,9 +820,11 @@ class PanelKnowledge:
         return name
 
     def _fully_known_marker(self, kind):
+        # Legacy full markers also represented stats-only encounters. Only
+        # reuse them with an independently observed exact owned skill card.
+        if not self.is_owned_card_known(kind):return None
         for schema in self._learning_schemas():
-            for table in ('learned_unit_owned_known_v1', 'learned_unit_stats_known_v1',
-                          'learned_unit_fully_known_v1'):
+            for table in ('learned_unit_owned_known_v1','learned_unit_fully_known_v1'):
                 if not self._learning_table_exists(schema, table):
                     continue
                 row=self.db.execute(f'SELECT marked_at_utc FROM {schema}.{table} '
@@ -1220,6 +1224,17 @@ class PanelKnowledge:
             for item in cls._card_commands(card))
 
     @classmethod
+    def temporary_card(cls,kind,card):
+        """Cancel is the ordinary owned Egg card, irrespective of its target."""
+        if not isinstance(card,dict) or kind==36:return False
+        if cls._card_is_airborne(card):return True
+        commands=cls._card_commands(card)
+        if any(item.get('name')=='Unburrow' for item in commands if isinstance(item,dict)):return True
+        return (bool(commands) and not card.get('production_options') and
+                not card.get('research_options') and
+                all(cls._is_cancel_item(item) for item in commands))
+
+    @classmethod
     def _merge_capability_material(cls,payload,production,research,builds,skills=None):
         """Union one durable row with this mission's cumulative options."""
         existing=cls._capability_lists(payload) or {
@@ -1585,6 +1600,8 @@ class PanelKnowledge:
     def project(self, kind, owner, groups, profiles=None, reused_weapons=None):
         """Only last legally observed grades, never current enemy raw grades."""
         result={'type_token':self.token('type',kind),'owner_token':self.token('owner',owner)}
+        slot=public_player_slot(owner)
+        if slot is not None:result['player_slot']=slot
         name=self.name(kind)
         if name is not None:result['name']=name
         details={}

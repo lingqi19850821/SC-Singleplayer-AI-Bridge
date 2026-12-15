@@ -1,7 +1,7 @@
 {
   "schema": "scapi.tips.runtime.v1",
   "language": "en",
-  "source": "user-selected 61 original-game Tips; T029 removed by human; T050/T052 merged",
+  "source": "user-selected 61 original-game Tips; T029 removed by human; T050/T052 merged; separate API guidance on delivered visible signals",
   "items": [
     {
       "id": "T001",
@@ -791,6 +791,36 @@
       "button_names": [
         "Recall"
       ],
+      "requires": []
+    },
+    {
+      "id": "API-LARVA",
+      "source_ids": [],
+      "text": "Larvae move continually. Their live positions are omitted. For first learning or production use select_at with larva_of set to one visible own Hatchery/Lair/Hive entity_token for one random selectable larva. Select Larva on the base card selects its brood. select_same_type with larva=true selects up to 12 across the screen. Production takes a separate action.",
+      "gate": "visible_signal",
+      "source_kind": "api_guidance",
+      "unit_names": [],
+      "button_names": [],
+      "requires": []
+    },
+    {
+      "id": "API-INTERCEPTORS",
+      "source_ids": [],
+      "text": "You have seen launched Interceptors. The API cannot keep the agent up to date with individual flight positions. For each relation, interceptors gives the visible count and occupied 3x3 screen cells, numbered 1–3 across the top, 4–6 in the middle and 7–9 at the bottom. No hangar total is implied.",
+      "gate": "visible_signal",
+      "source_kind": "api_guidance",
+      "unit_names": [],
+      "button_names": [],
+      "requires": []
+    },
+    {
+      "id": "API-IRRADIATED",
+      "source_ids": [],
+      "text": "An irradiated unit carries a moving danger to nearby units, including closely grouped aircraft. Nearby exposure does not mean another unit carries the effect.",
+      "gate": "visible_signal",
+      "source_kind": "api_guidance",
+      "unit_names": [],
+      "button_names": [],
       "requires": []
     }
   ]

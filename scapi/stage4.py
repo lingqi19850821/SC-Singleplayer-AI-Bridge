@@ -9,16 +9,31 @@ import struct
 from .actions import Actions, SelectionTicket, action_result
 from tools.stage4_client import Client
 from .panel_knowledge import PanelKnowledge
-from .panel_card import PanelText,TextBudgetRequired,read_own_card,visible_work_progress,visible_ammunition
+from .panel_card import (PanelText,TextBudgetRequired,read_own_card,visible_work_progress,
+                         visible_ammunition,visible_egg_hatch)
 from .observation_budget import ObservationDeadlineExceeded
 from .panel_rules import PanelRules
 from .weapon_names import WeaponNames
 from .visible_status import visible_panel_status
+from .unit_bounds import UnitBounds
+from .harvesting import WORKERS, HarvestChanged, mark_gatherer, read_assignments
+from .visible_effects import EffectsChanged, read_visible_effects
+from .player_slots import public_player_slot, read_current_player_colors
 
 # Private protocol type, independent of the map's displayed unit name.
 LARVA_TYPE=35
+SPELL_VISIBLE_STATES=('locked_down','irradiated','defensive_matrix','stasis_field','plagued')
+
+def _visible_spell_states(packed):
+    if type(packed) is not int or not 0<=packed<=0xffffffff:return None
+    # The high byte has a presence marker; legacy shield counts and sprite IDs
+    # do not set it. Unknown or malformed extensions establish no spell state.
+    sample=packed>>24
+    if sample&0xe0!=0x80:return None
+    return [name for index,name in enumerate(SPELL_VISIBLE_STATES) if sample&(1<<index)]
 
 def _needs_learning(knowledge,kind,*,owned,has_health=True,incomplete_building=False):
+    if kind in (73,85):return False
     predicate=getattr(knowledge,'needs_learning',None)
     if not callable(predicate):
         return False
@@ -34,9 +49,12 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
     temporary=knowledge is None
     knowledge=knowledge or PanelKnowledge('formatter-only')
     kind=s['panel_type'];owner=s['panel_owner']
+    incomplete_building=incomplete_building or bool(s.get('panel_visual',0)&0x20000)
     panel={'type_token':knowledge.token('type',kind),'owner_token':knowledge.token('owner',owner),
            'owned':bool(s['panel_owned']),
            'armor_upgrade':s['panel_armor_level']}
+    slot=public_player_slot(owner)
+    if slot is not None:panel['player_slot']=slot
     # The native UI already resolved localization and precedence. Learn the detector property
     # when the panel displays the exact English label.
     if status_text=='Detector':
@@ -93,16 +111,23 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
             # Legacy formatter-only calls retain their numeric-only contract.
             if weapon_names is not None and known is None:complete=False
     if weapons:panel['weapons']=weapons
+    # Numeric learning and the regular own card are independent. A foreign
+    # panel can exhaust available stats without satisfying the latter.
+    if complete and s['details_ready'] and not temporary and not incomplete_building:
+        if not knowledge.is_stats_known(kind):knowledge.mark_stats_known(kind)
+    owned_known=knowledge.is_owned_card_known(kind)
     if s['panel_owned']:
-        if incomplete_building:
-            # An unfinished building exposes only transitional buttons (for
-            # example Cancel); reuse already-known labels but never learn them
-            # and never claim its owned card as complete.
+        if (incomplete_building or s.get('panel_visual',0)&0x10000 or
+                status_text in ('Unpowered','Disabled') or
+                PanelKnowledge.temporary_card(kind,card)):
+            # Keep the live UI visible without replacing the normal capability
+            # set, or promoting a disabled actor's empty card to full knowledge.
+            panel['temporary_card']=True
             if card is not None:
                 panel['basic_commands']=card['basic_commands']
                 skills,_=knowledge.skills(kind,card['skills'],learn=False)
                 if skills:panel['skills']=skills
-            complete=False
+            complete=complete and owned_known and not incomplete_building
         elif card is None:complete=False
         else:
             panel['basic_commands']=card['basic_commands']
@@ -120,17 +145,14 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
             skills,matched=knowledge.skills(kind,card['skills'],learn=bool(s['details_ready']))
             if skills:panel['skills']=skills
             complete=complete and matched
+            if complete and s['details_ready'] and not temporary and not owned_known:
+                knowledge.mark_owned_known(kind)
+                owned_known=True
+            complete=complete and owned_known
+    else:
+        complete=complete and owned_known
     if complete:
         panel['fully_known']=True
-        if not temporary:
-            mark_stats=getattr(knowledge,'mark_stats_known',None)
-            if callable(mark_stats):mark_stats(kind)
-            if s['panel_owned'] and not incomplete_building:
-                mark_owned=getattr(knowledge,'mark_owned_known',None)
-                if callable(mark_owned):mark_owned(kind)
-                else:
-                    legacy=getattr(knowledge,'mark_fully_known',None)
-                    if callable(legacy):legacy(kind)
     if commit:knowledge.commit()
     if temporary:knowledge.close()
     return {'status':'observed','panel':panel}
@@ -200,10 +222,15 @@ class Stage4(Actions):
 
     def observe_view(self,*,unit_budget,text_budget_bytes=65536,encoding='cp1252'):
         """Current verified view items; explicit budget, no silent truncation."""
+        return self._read_view(unit_budget, text_budget_bytes, encoding,
+                               getattr(self, '_view_attachment', None))
+
+    def _read_view(self, unit_budget, text_budget_bytes, encoding, attachment_reader, timeout=None, *, for_click=False):
         if type(unit_budget) is not int or unit_budget<1:raise ValueError('positive unit_budget required')
         if type(text_budget_bytes) is not int or text_budget_bytes<1 or not encoding:
             raise ValueError('positive text budget and encoding required')
-        r=self._request('observe-view',0,0,self._epoch)
+        options={} if timeout is None else {'timeout':timeout}
+        r=self._request('observe-view',0,0,self._epoch,**options)
         if not r:return {'status':'outcome_unknown','automatic_retry':False}
         if r['result']!='ok':return action_result(r)
         s=r['developer_after'];count=s['view_count']
@@ -213,7 +240,6 @@ class Stage4(Actions):
         terrain_extension=getattr(self._client,'protocol_version',0)>=19
         raw=self._client.reader.read(s['view_address'],count*(80 if terrain_extension else 68)) if count else b''
         attachment={}
-        attachment_reader=getattr(self,'_view_attachment',None)
         if attachment_reader is not None:
             attachment=attachment_reader(r)
             if attachment.get('status')!='observed':return attachment
@@ -224,6 +250,12 @@ class Stage4(Actions):
         supply_snapshot=supply.snapshot() if supply is not None else None
         own_grades=self._rules.own_completed_grades()
         classified=[];cache={};reused_names={};name_sources={}
+        bounds=UnitBounds(self._client,s)
+        try:
+            gathering={} if for_click else (read_assignments(self._client,s,count,15) or {})
+            effects=None if for_click else read_visible_effects(self._client,s)
+        except (HarvestChanged,EffectsChanged):
+            return {'status':'rejected','reason':'observation_changed_during_read'}
         name_text=PanelText(self._client.reader,text_budget_bytes,encoding)
         for fields in struct.iter_unpack('<Iii13IiiiI' if terrain_extension else '<Iii13Ii',raw):
             visual,x,y,relation,hp,shields,energy,flags,kind,owner,ground,air,armor,gweapon,aweapon,health,extra=fields[:17]
@@ -262,8 +294,13 @@ class Stage4(Actions):
             key=(kind,gweapon,aweapon,extra)
             if key not in cache:cache[key]=(self._rules.profiles(*key),self._rules.shielded(kind))
             profiles,shielded=cache[key]
-            classified.append((fields,profiles if health else {},shielded,visual_bits))
-        reused,weapon_stamps=self._reused_weapons((fields[8],profiles) for fields,profiles,_,_ in classified)
+            assignment=gathering.pop(identity,None) if entity_identity else None
+            if assignment and (kind not in WORKERS or relation!=1 or
+                               (assignment.kind in ('constructing','repairing') and kind!=7)):
+                return {'status':'rejected','reason':'observation_changed_during_read'}
+            classified.append((fields,profiles if health else {},shielded,visual_bits,bounds.for_kind(kind),assignment))
+        if gathering:return {'status':'rejected','reason':'observation_changed_during_read'}
+        reused,weapon_stamps=self._reused_weapons((fields[8],profiles) for fields,profiles,*_ in classified)
         after=self._client.peek()
         same_rules=all(self._rules.profiles(*key)==value[0] and self._rules.shielded(key[0])==value[1]
                        for key,value in cache.items())
@@ -277,14 +314,25 @@ class Stage4(Actions):
             return {'status':'rejected','reason':'observation_changed_during_read'}
         self._sync_own_grades(own_grades)
         for kind,name in reused_names.items():self._knowledge.remember_name(kind,name)
-        units=[];learning_needed={}
-        for index,(fields,profiles,shielded,visual_bits) in enumerate(classified):
+        units=[];learning_needed={};interceptors=[]
+        for index,(fields,profiles,shielded,visual_bits,edges,assignment) in enumerate(classified):
             visual,x,y,relation,hp,shields,energy,flags,kind,owner,ground,air,armor,gweapon,aweapon,health,extra=fields[:17]
+            if for_click and kind==85:continue
+            relation_name={1:'own',2:'allied',3:'enemy',4:'neutral'}[relation]
+            if kind==73 and not for_click:
+                interceptors.append({'relation':relation_name,'screen_x':x-s['camera_x'],
+                                     'screen_y':y-s['camera_y']})
+                continue
+            # Dimensions are visible for all four relations, independently
+            # of whether the centre itself may be disclosed.
             item={'appearance_token':f'sprite:{visual}',
-                  'relation':{1:'own',2:'allied',3:'enemy',4:'neutral'}[relation]}
+                  'bounds_px':edges,
+                  'relation':relation_name}
+            if kind==85:item['projectile']='scarab'
             if getattr(self._client,'protocol_version',0)>=27:
                 item['visible_states']=[name for mask,name in ((2,'cloaked'),(4,'burrowed'),(8,'ensnared'))
                                         if visual_bits&mask]
+                item['visible_states'].extend(_visible_spell_states(shields) or ())
                 appearance={}
                 if visual_bits&32:appearance['construction_stage']='finishing'
                 elif visual_bits&16:appearance['construction_stage']='in_progress'
@@ -299,7 +347,11 @@ class Stage4(Actions):
                 item['entity_token']=self._knowledge.token('entity',
                     f'lifetime:{identity}' if getattr(self._client,'protocol_version',0)>=25 else identity)
             if flags&16:item['rescuable']=True
-            if terrain_extension and kind==LARVA_TYPE:
+            if assignment:
+                mark_gatherer(item,assignment)
+            if assignment and item.get('position_basis'):
+                if terrain_extension:item['movement_domain']='air' if fields[19] else 'ground'
+            elif terrain_extension and kind==LARVA_TYPE:
                 # Keep the non-location movement fact, but never sample or
                 # expose the larva's centre, hit-test point or ground layer.
                 item['movement_domain']='air' if fields[19] else 'ground'
@@ -328,7 +380,14 @@ class Stage4(Actions):
             # Screen dwell alone never reveals every unit's health or energy.
             units.append(item)
         self._knowledge.commit()
-        return {'status':'observed','observed_tick_ms':s['executed_tick'],'units':units,**attachment}
+        result={'status':'observed','observed_tick_ms':s['executed_tick'],'units':units,**attachment}
+        if not for_click:
+            from .high_speed import interceptor_summary
+            result['interceptors']=interceptor_summary(interceptors,s)
+            if result['interceptors'] is None:
+                return {'status':'rejected','reason':'observation_changed_during_read'}
+        if effects is not None:result['visible_effects']=effects
+        return result
 
     def _sync_own_grades(self,snapshot):
         owner,grades=snapshot
@@ -362,6 +421,9 @@ class Stage4(Actions):
                 and image['width']*scale==width_tiles*32
                 and image['height']*scale==height_tiles*32):
             result['world_pixels']={'width_px':width_tiles*32,'height_px':height_tiles*32}
+        game_base=s.get('game_base')
+        if type(game_base) is int and game_base>0:
+            result['player_colors']=read_current_player_colors(self._client,s)
         return result
 
     def move_minimap(self,ticket,pixel_x,pixel_y):
@@ -438,11 +500,16 @@ class Stage4(Actions):
                 (weapon_reader is not None and (not weapon_reader.unchanged(weapon_stamp) or
                     any(not weapon_reader.unchanged(stamp) for stamp in weapon_stamps)))):
             return {'status':'rejected','reason':'observation_changed_during_read'}
-        progress=None;ammunition=None
+        progress=None;ammunition=None;target=None
         if getattr(self._client,'protocol_version',0)>=23:
             try:
-                progress=visible_work_progress(self._client.reader,s)
+                if s['panel_type']==36:
+                    if text_budget_bytes is not None:
+                        target,progress=visible_egg_hatch(self._client.reader,s,text)
+                else:
+                    progress=visible_work_progress(self._client.reader,s)
                 ammunition=visible_ammunition(self._client.reader,s)
+            except TextBudgetRequired:return {'status':'larger_text_budget_required'}
             except ObservationDeadlineExceeded:return {'status':'unavailable','reason':'selected_panel_deadline_exceeded'}
             except RuntimeError:return {'status':'rejected','reason':'observation_changed_during_read'}
         final=self._client.peek()
@@ -461,16 +528,21 @@ class Stage4(Actions):
                 result['panel']['name']=name
             observe_capabilities=getattr(self._knowledge,'observe_unit_capabilities',None)
             if (s['panel_owned'] and s['details_ready'] and card is not None and
+                    not result['panel'].get('temporary_card') and
                     callable(observe_capabilities)):
                 observe_capabilities(s['panel_type'],
                     name=name or self._knowledge.name(s['panel_type']),
                     card=card,work_progress=progress)
         builds=self._knowledge.build_options(s['panel_type'])
-        if s['panel_owned'] and builds is not None:
+        if s['panel_owned'] and builds is not None and not result['panel'].get('temporary_card'):
             result['panel']['build_options_status']=builds['status']
             if builds['options'] is not None:result['panel']['build_options']=builds['options']
         if progress is not None:result['panel']['work_progress']=progress
+        if target is not None:result['panel']['hatching_target']=target
         if ammunition is not None:result['panel']['ammunition']=ammunition
         if status_text is not None:result['panel']['status_text']=status_text
         if name_status:result['panel']['name_status']=name_status
+        if getattr(self._client,'protocol_version',0)>=27:
+            states=_visible_spell_states(final.get('panel_visual'))
+            if states is not None:result['panel']['visible_states']=states
         return result

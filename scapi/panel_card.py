@@ -17,6 +17,7 @@ BASIC_ACTIONS=frozenset((
     0x47aec0,0x47af00,0x47af10,0x4a17f0, # worker operations/submenus
     0x47b020,0x47b050,0x47a760,0x47aea0,0x47b010,0x47a770,
     0x47a860,0x47ad70,0x47a8b0,0x47a9e0,0x47ad60, # cancellation
+    0x47af40, # 1.05 0x175: live Unburrow, not a permanent new skill
 ))
 
 
@@ -100,7 +101,7 @@ def selected_own_types(reader,state):
     delta=state['game_base']-0x400000
     pointers=reader.read(0x684940+delta,48)
     owner=struct.unpack('<I',reader.read(0x4f30c0+delta,4))[0]
-    first=0x5b2e68+delta;types=[];stamp=[]
+    first=0x5b2e68+delta;types=[];stamp=[];temporary=False
     if owner>=12:raise RuntimeError('invalid selected owner')
     for pointer in struct.unpack('<12I',pointers):
         if not pointer:continue
@@ -108,9 +109,83 @@ def selected_own_types(reader,state):
             raise RuntimeError('invalid selected unit identity')
         raw=reader.read(pointer,0xa6);kind=struct.unpack_from('<H',raw,0x64)[0]
         if raw[0x4c]!=owner or kind>=228:raise RuntimeError('invalid selected own member')
+        if state['selection_count']>1 and reader.read(pointer+0xdc,1)[0]&0x10:
+            temporary=True
         types.append(kind);stamp.append((pointer,kind,raw[0x4c],raw[0xa5]))
     if len(types)!=state['selection_count']:raise RuntimeError('selection changed during card read')
-    return tuple(types),(pointers,owner,tuple(stamp))
+    return tuple(types),(pointers,owner,tuple(stamp),temporary)
+
+
+def group_card_temporary(member_stamp):
+    """The live group card remains usable, even when no labels can be learned."""
+    return isinstance(member_stamp,tuple) and len(member_stamp)==4 and member_stamp[3] is True
+
+
+def visible_egg_hatch(reader,state,text,*,_budget=None):
+    """Read the target icon and percent from the current own Egg HUD.
+
+    1.05 dispatch[36] -> 4A7360. The writer uses controls 16/17 in mode
+    10. The actor queue is only a consistency check on the visible icon.
+    A stale icon, another selection or a redraw never supplies a target.
+    """
+    if (not state['panel_available'] or state['selection_count']!=1 or
+            not state['panel_owned'] or state['panel_type']!=36):return None,None
+    reader=(_budget or ObservationReadBudget()).reader(reader)
+    delta=state['game_base']-0x400000
+    fields=[]
+    def read(address,count):
+        value=reader.read(address,count)
+        fields.append((address,value))
+        return value
+    def dword(address):return struct.unpack('<I',read(address,4))[0]
+    def word(address):return struct.unpack('<H',read(address,2))[0]
+    changed='visible egg observation changed during read'
+    selected=dword(0x68d2f8+delta)
+    first=0x5b2e68+delta
+    if (not first<=selected<first+1700*0x148 or (selected-first)%0x148 or
+            struct.unpack('<12I',read(0x684940+delta,48))!=(selected,)+(0,)*11 or
+            word(selected+0x64)!=36 or read(selected+0x4c,1)[0]!=state['panel_owner'] or
+            dword(0x4f30c0+delta)!=state['panel_owner']):raise RuntimeError(changed)
+    if read(0x68c9dc+delta,1)[0] or read(0x68ca6c+delta,1)[0]!=10:return None,None
+    root=dword(0x68ca68+delta)
+    if not root:return None,None
+    if word(root+0x22):root=dword(root+0x32)
+    if not root:return None,None
+    node=dword(root+0x42);seen=set();percent=kind=None
+    while node:
+        if node in seen:raise RuntimeError('cyclic egg controls')
+        seen.add(node)
+        identifier=word(node+0x20)
+        if identifier in (16,17):
+            if not dword(node+0x18)&8:return None,None
+            if identifier==16:
+                percent=word(node+0x24)
+                if percent>100:raise RuntimeError('invalid egg progress')
+            else:
+                icon=dword(node+0x26)
+                if not icon or word(node+0x24)!=2:return None,None
+                kind,category,check=struct.unpack('<3H',read(icon+4,6))
+                if category!=3 or kind!=check or kind>=228:return None,None
+        if kind is not None and percent is not None:break
+        node=dword(node)
+    if kind is None or percent is None:return None,None
+    slot=read(selected+0xa4,2)[0]  # also bind incarnation byte +A5
+    if slot>=5 or word(selected+0x98+2*slot)!=kind:return None,None
+    # Mirror 425390's map label override before considering stat_txt.
+    override=word(0x6af170+delta+2*kind)
+    table=dword((0x63ca94 if override else 0x68d344)+delta)
+    if not table:return None,None
+    identifier=override or kind+1
+    count=word(table)
+    if identifier>count:return None,None
+    offset=word(table+2*identifier)
+    if offset<2+2*count:return None,None
+    before=len(text.stamp)
+    name=text.string(table+offset)
+    fields.extend(text.stamp[before:])
+    if any(reader.read(a,len(raw))!=raw for a,raw in reversed(fields)):raise RuntimeError(changed)
+    if not name:return None,None
+    return name,{'percent':percent,'source':'visible_progress_bar'}
 
 
 def visible_work_progress(reader,state):

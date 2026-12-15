@@ -9,6 +9,7 @@ import ctypes as C
 from dataclasses import asdict
 from datetime import datetime,timezone
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -191,9 +192,15 @@ def main(*,client_factory=Client,evidence_stage='stage4',evidence_root=None):
     p.add_argument('--stop-file',type=Path,required=True)
     p.add_argument('--resume-run',type=int);p.add_argument('--attach-generation',type=int)
     p.add_argument('--drain-only',action='store_true');a=p.parse_args()
-    root=(Path(evidence_root) if evidence_root is not None else
-          Path(__file__).resolve().parents[1]/('evidence/'+evidence_stage)).resolve()
-    root.relative_to((Path(__file__).resolve().parents[1]/'evidence').resolve())
+    api_dir = Path(__file__).resolve().parents[1]
+    root = (Path(evidence_root) if evidence_root is not None else
+            api_dir / ('evidence/' + evidence_stage)).resolve()
+    if not root.is_relative_to((api_dir / 'evidence').resolve()):
+        # The public Host keeps each run in its state directory, outside the API.
+        state = Path(os.environ.get('SCAPI_STATE_ROOT', ''))
+        if (evidence_root is None or not Path(evidence_root).is_absolute() or
+                not state.is_absolute() or root.parent != state.resolve() / 'evidence' / 'player-sessions'):
+            raise ValueError('collector root must be API-local evidence or a configured Host session')
     for path in (a.journal,a.status_file,a.stop_file):path.resolve().relative_to(root)
     if not 1<=a.batch_limit<=a.capacity or not 1<=a.poll_ms<2**31:raise ValueError('explicit valid development settings required')
     if (a.resume_run is None)!=(a.attach_generation is None) or a.drain_only and a.resume_run is None:

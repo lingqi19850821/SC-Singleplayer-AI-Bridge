@@ -18,3 +18,5 @@ __pycache__/
 .env.*
 *.pem
 *.key
+
+/PROJECT_INDEX.json

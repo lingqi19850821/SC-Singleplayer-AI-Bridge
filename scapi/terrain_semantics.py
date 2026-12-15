@@ -49,7 +49,7 @@ def attach_unit_terrain(fields,terrain):
         result['terrain_sample_status']='centre_not_currently_observed'
         return result
     p={'x':x,'y':y};result['terrain_sample_position']=p
-    cell=next((c for c in terrain['cells'] if c['x']==x//32*32 and c['y']==y//32*32),None)
+    cell=next((c for c in terrain.get('cells',()) if c['x']==x//32*32 and c['y']==y//32*32),None)
     if cell is None or cell['ground_height_8px'] is None:
         result['terrain_sample_status']='ground_geometry_unknown'
         return result

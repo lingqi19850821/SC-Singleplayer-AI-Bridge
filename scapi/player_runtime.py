@@ -734,6 +734,8 @@ class ReadyRuntime:
                     names.append(row.get(key))
         names = [name for name in names if isinstance(name, str) and name.strip()]
         button_names = [name for name in button_names if isinstance(name, str) and name.strip()]
+        if op == 'observe_view':
+            self.tips.observe_view_signals(result, source_ref=source)
         if names:
             self.tips.observe_public_names(names, source_ref=source)
         if button_names:

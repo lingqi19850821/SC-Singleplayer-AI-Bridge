@@ -1,17 +1,25 @@
 # Python Interface Reference
 
-Source-derived class, dataclass, and function signatures for **v61 / ABI 27**.
+This reference covers the **v63 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
 
-- **How to read this reference:** Inherited methods are listed under their defining base class—for example, `Stage5` also exposes the public methods documented under [`scapi.stage4.Stage4`](#scapistage4) and [`scapi.actions.Actions`](#scapiactions).
-- **Public vs. host/internal symbols:** Underscore-prefixed helpers (`_...`) and low-level client/probe modules under `tools.*` are internal or trusted-host plumbing, not agent-facing gameplay operations. For architectural context and lifecycle order, read [API.md](API.md) first.
+| Caller | Entry point and scope |
+| --- | --- |
+| Operator | Submit the gameplay operations the host permits for the current role and phase. Use the current selection and action tickets. |
+| Trusted host | Bind [Stage5](#scapistage5), route requests through [ReadyRuntime](#scapiplayer_runtime), collect observations and manage delivery, permissions and shutdown. |
+| Internal helpers | Readers, projections, storage methods and `tools.*` utilities support the host. A Python signature alone grants no player permission. Underscore-prefixed classes are implementation details. |
+
+Signatures show the defining class and include `self` or `cls` where declared. Module functions precede class sections. Record fields are listed in constructor order, including defaults. Properties are marked explicitly. [Stage5](#scapistage5) inherits from [Stage4](#scapistage4) and [Actions](#scapiactions). When a subclass overrides a method, use the subclass signature.
 
 ## Quick Jump — Core Entrypoints
 
 | Area | Module Section | Key Symbols |
 | --- | --- | --- |
 | Main game API & placement | [`scapi.stage5`](#scapistage5), [`scapi.stage4`](#scapistage4), [`scapi.actions`](#scapiactions) | `Stage5`, `Stage4`, `Actions`, `SelectionTicket`, `ButtonTicket`, `TargetTicket`, `ProductionTicket`, `CargoTicket` |
-| Public request dispatch | [`scapi.player_runtime`](#scapiplayer_runtime), [`scapi.player_context`](#scapiplayer_context) | `ReadyRuntime`, `startup_context` |
-| Automatic push stream | [`scapi.automatic_information`](#scapiautomatic_information) | `AutomaticInformation`, `DeliveryOutbox` |
+| Host request dispatch | [`scapi.player_runtime`](#scapiplayer_runtime), [`scapi.player_context`](#scapiplayer_context) | `ReadyRuntime`, `startup_context` |
+| Automatic push stream | [`scapi.automatic_information`](#scapiautomatic_information), [`scapi.observation_delivery`](#scapiobservation_delivery), [`scapi.observation_schedule`](#scapiobservation_schedule) | `AutomaticInformation`, `DeliveryOutbox`, `ObservationDelivery`, `ObservationSchedule` |
+| Worker and brood observations | [`scapi.harvesting`](#scapiharvesting), [`scapi.larva`](#scapilarva), [`scapi.panel_card`](#scapipanel_card) | `Assignment`, `attach_broods`, `visible_egg_hatch` |
+| View and minimap projections | [`scapi.high_speed`](#scapihigh_speed), [`scapi.visible_effects`](#scapivisible_effects), [`scapi.unit_bounds`](#scapiunit_bounds), [`scapi.player_slots`](#scapiplayer_slots) | `interceptor_summary`, `read_visible_effects`, `UnitBounds`, `public_player_slot` |
+| Selected game installation | [`scapi.game_install`](#scapigame_install), [`scapi.cursor_recovery`](#scapicursor_recovery) | `GameInstall`, `inspect_game_install`, `resolve_game_executable` |
 | Events & journals | [`scapi.events`](#scapievents), [`tools.stage4_event_collector`](#toolsstage4_event_collector), [`tools.stage4_event_journal`](#toolsstage4_event_journal) | `EventLog`, `StreamReader`, `Journal` |
 | HUD learning, memory & Tips | [`scapi.panel_knowledge`](#scapipanel_knowledge), [`scapi.terrain_reference`](#scapiterrain_reference), [`scapi.building_memory`](#scapibuilding_memory), [`scapi.tips`](#scapitips) | `PanelKnowledge`, `TerrainReference`, `BuildingMemory`, `TipsRuntime` |
 | Agent experience notebooks | [`scapi.experience`](#scapiexperience), [`tools.role_experience_cli`](#toolsrole_experience_cli) | `ExperienceStore`, `execute_role_experience` |
@@ -20,14 +28,16 @@ Source-derived class, dataclass, and function signatures for **v61 / ABI 27**.
 
 ## All Modules
 
-- **`scapi`:** [`__init__`](#scapiinit) · [`actions`](#scapiactions) · [`addon_placement`](#scapiaddon_placement) · [`automatic_information`](#scapiautomatic_information) · [`automatic_panel`](#scapiautomatic_panel) · [`build_sites`](#scapibuild_sites) · [`building_memory`](#scapibuilding_memory) · [`building_source`](#scapibuilding_source) · [`cursor_recovery`](#scapicursor_recovery) · [`events`](#scapievents) · [`experience`](#scapiexperience) · [`fog_appearance`](#scapifog_appearance) · [`lifecycle`](#scapilifecycle) · [`minimap_display`](#scapiminimap_display) · [`nuclear_observation`](#scapinuclear_observation) · [`observation_budget`](#scapiobservation_budget) · [`panel_card`](#scapipanel_card) · [`panel_knowledge`](#scapipanel_knowledge) · [`panel_rules`](#scapipanel_rules) · [`placement_grid_image`](#scapiplacement_grid_image) · [`player_context`](#scapiplayer_context) · [`player_runtime`](#scapiplayer_runtime) · [`png`](#scapipng) · [`resource_sites`](#scapiresource_sites) · [`resources`](#scapiresources) · [`selection_values`](#scapiselection_values) · [`stage4`](#scapistage4) · [`stage5`](#scapistage5) · [`supply_knowledge`](#scapisupply_knowledge) · [`terrain`](#scapiterrain) · [`terrain_reference`](#scapiterrain_reference) · [`terrain_semantics`](#scapiterrain_semantics) · [`tips`](#scapitips) · [`ui_counters`](#scapiui_counters) · [`view_bookmarks`](#scapiview_bookmarks) · [`visible_phase`](#scapivisible_phase) · [`visible_status`](#scapivisible_status) · [`weapon_names`](#scapiweapon_names) · [`wire_identity`](#scapiwire_identity)
-- **`tools`:** [`__init__`](#toolsinit) · [`build_native`](#toolsbuild_native) · [`native_episode_artifacts`](#toolsnative_episode_artifacts) · [`native_loader_runtime`](#toolsnative_loader_runtime) · [`role_experience_cli`](#toolsrole_experience_cli) · [`session_native_cleanup`](#toolssession_native_cleanup) · [`stage2_readprobe`](#toolsstage2_readprobe) · [`stage3_client`](#toolsstage3_client) · [`stage4_client`](#toolsstage4_client) · [`stage4_event_collector`](#toolsstage4_event_collector) · [`stage4_event_journal`](#toolsstage4_event_journal) · [`stage5_client`](#toolsstage5_client) · [`stage5_visible_phase_client`](#toolsstage5_visible_phase_client)
+- **`scapi`** [`__init__`](#scapiinit) · [`actions`](#scapiactions) · [`addon_placement`](#scapiaddon_placement) · [`automatic_information`](#scapiautomatic_information) · [`automatic_panel`](#scapiautomatic_panel) · [`build_sites`](#scapibuild_sites) · [`building_memory`](#scapibuilding_memory) · [`building_source`](#scapibuilding_source) · [`cursor_recovery`](#scapicursor_recovery) · [`events`](#scapievents) · [`experience`](#scapiexperience) · [`fog_appearance`](#scapifog_appearance) · [`game_install`](#scapigame_install) · [`harvesting`](#scapiharvesting) · [`high_speed`](#scapihigh_speed) · [`larva`](#scapilarva) · [`lifecycle`](#scapilifecycle) · [`minimap_display`](#scapiminimap_display) · [`nuclear_observation`](#scapinuclear_observation) · [`observation_budget`](#scapiobservation_budget) · [`observation_delivery`](#scapiobservation_delivery) · [`observation_schedule`](#scapiobservation_schedule) · [`panel_card`](#scapipanel_card) · [`panel_knowledge`](#scapipanel_knowledge) · [`panel_rules`](#scapipanel_rules) · [`placement_grid_image`](#scapiplacement_grid_image) · [`player_context`](#scapiplayer_context) · [`player_runtime`](#scapiplayer_runtime) · [`player_slots`](#scapiplayer_slots) · [`png`](#scapipng) · [`resource_sites`](#scapiresource_sites) · [`resources`](#scapiresources) · [`selection_values`](#scapiselection_values) · [`stage4`](#scapistage4) · [`stage5`](#scapistage5) · [`supply_knowledge`](#scapisupply_knowledge) · [`terrain`](#scapiterrain) · [`terrain_reference`](#scapiterrain_reference) · [`terrain_semantics`](#scapiterrain_semantics) · [`tips`](#scapitips) · [`ui_counters`](#scapiui_counters) · [`unit_bounds`](#scapiunit_bounds) · [`view_bookmarks`](#scapiview_bookmarks) · [`visible_effects`](#scapivisible_effects) · [`visible_phase`](#scapivisible_phase) · [`visible_status`](#scapivisible_status) · [`weapon_names`](#scapiweapon_names) · [`wire_identity`](#scapiwire_identity)
+- **`tools`** [`__init__`](#toolsinit) · [`build_native`](#toolsbuild_native) · [`native_episode_artifacts`](#toolsnative_episode_artifacts) · [`native_loader_runtime`](#toolsnative_loader_runtime) · [`role_experience_cli`](#toolsrole_experience_cli) · [`session_native_cleanup`](#toolssession_native_cleanup) · [`stage2_readprobe`](#toolsstage2_readprobe) · [`stage3_client`](#toolsstage3_client) · [`stage4_client`](#toolsstage4_client) · [`stage4_event_collector`](#toolsstage4_event_collector) · [`stage4_event_journal`](#toolsstage4_event_journal) · [`stage5_client`](#toolsstage5_client) · [`stage5_visible_phase_client`](#toolsstage5_visible_phase_client)
 
 ---
 
 ## scapi.__init__
 
 [Source](../scapi/__init__.py)
+
+The package exports the following entry points and ticket types. Importing the package does not attach to the game.
 
 ```python
 __all__ = ['Stage5', 'Actions', 'SelectionTicket', 'ButtonTicket', 'TargetTicket', 'ProductionTicket', 'CargoTicket']
@@ -37,7 +47,17 @@ __all__ = ['Stage5', 'Actions', 'SelectionTicket', 'ButtonTicket', 'TargetTicket
 
 [Source](../scapi/actions.py)
 
+Base action interface. Use the overrides under [Stage5](#scapistage5) for the current selection and queue options.
+
+```python
+action_result(reply)
+```
+
+Explicit allowlist; never forward a developer response wholesale.
+
 ### SelectionTicket
+
+Frozen dataclass fields
 
 ```python
 pid: int
@@ -46,12 +66,6 @@ epoch: int
 generation: int
 count: int
 ```
-
-```python
-action_result(reply)
-```
-
-Explicit allowlist; never forward a developer response wholesale.
 
 ### Actions
 
@@ -113,6 +127,8 @@ scan(self, terrain, target, center, preview_at, is_current)
 
 [Source](../scapi/automatic_information.py)
 
+Trusted host worker. The outbox distinguishes durable enqueue, receipt and processing. Keep those steps separate when retrying a handoff.
+
 ```python
 public_page(value)
 ```
@@ -152,10 +168,14 @@ has_pending(self)
 ```
 
 ```python
-has_pending_non_learning(self)
+has_pending_non_learning(self, *, for_world_scan=False)
 ```
 
-True when a non-learning batch (startup/tips/world scan) awaits ack.
+By default reports pending non-learning batches. The world-scan variant allows sampling past position-only and journal batches without changing their delivery or receipt state.
+
+```python
+has_pending_world_barrier(self)
+```
 
 ```python
 high_water(self)
@@ -189,11 +209,33 @@ __init__(self, runtime, outbox, publish)
 configure(self, snapshot, *, calm_interval_ms=None, combat_hold_seconds=10.0, screen_terrain_same_origin_interval_s=None, screen_terrain_diff_cells_threshold=None)
 ```
 
+Reconfiguring observation intervals updates both sampling and position delivery on the next poll. It preserves the delivery queue and pending positions. An invalid setting leaves the prior policy in place.
+
 ```python
 mark_action_completed(self)
 ```
 
 Force fresh continuous state on the next scan after an action/wait.
+
+```python
+dynamic_wait(self, *, blocked)
+```
+
+Return the host worker’s suggested wait in seconds, accounting for pending observations and delivery.
+
+```python
+dynamic_step(self, *, blocked, allow_scan=False)
+```
+
+Perform at most one logical read on the existing worker. `allow_scan` permits a due scan to share this schedule.
+
+If publishing new view, roster or selection records raises an exception, the error propagates to the host. When that worker continues, the next observation of each affected source supplies a complete replacement. Recover durable receipts separately and never replay a game action to restore an observation.
+
+```python
+action_observation(self, request_id, remaining, *, tail)
+```
+
+Use the same mailbox without probing a command card or changing a ticket. The remaining budget is in seconds. The completed action must match the request and epoch. Only a sample strictly later than its finish tick qualifies as `after_action`.
 
 ```python
 remember_authoring(self, result)
@@ -240,6 +282,8 @@ Publish earlier slices before a foreground action changes tickets.
 Keep the same list/dict objects: the suspended generator owns them too.
 Source cursors only advance with this durable information handoff.
 
+`@property`
+
 ```python
 scan_pending(self)
 ```
@@ -261,15 +305,19 @@ flowing. It shares the normal scan's durable event cursor, so a later
 full scan never emits the same event twice. View, terrain, selection,
 resources and every native action remain untouched.
 
+`@staticmethod`
+
 ```python
 is_attack_location_alert(event)
 ```
+
+`@staticmethod`
 
 ```python
 event_page(page)
 ```
 
-Reproject previously decoded v59 packets while keeping original weapon feedback.
+Reproject older v59 journal packets while preserving original weapon feedback. This compatibility path can suppress a redundant location alert for an on-screen attack.
 
 ```python
 publish_location_alert_page(self, page, *, drain_backlog=False)
@@ -296,11 +344,13 @@ has its own observation time.
 
 [Source](../scapi/automatic_panel.py)
 
+The host decodes the original completed observation even if the current selection has changed. The campaign bridge adds private text roles for the hatching target and disabled status. Use a matching Python decoder. An older decoder can reject these packets even though the mailbox remains ABI 27.
+
 ```python
 decode_completed(raw, *, encoding)
 ```
 
-Parse an immutable native completion; no current-unit/table rereads.
+Decode the immutable native completion without rereading a current unit or its tables. A selected own Egg may include `hatching_target` and `work_progress`. Both describe this observation only.
 
 ```python
 drain_completed(api, *, encoding)
@@ -412,15 +462,45 @@ close(self)
 
 [Source](../scapi/cursor_recovery.py)
 
+Trusted host helper for the verified game process. The watcher resets the cursor on game exit. Closing an API session alone does not trigger a reset.
+
 ```python
-identity(value)
+resolve_game_path(value=None)
 ```
+
+Resolve the explicit game path first, then `SCAPI_GAME_EXE`, then the built-in default.
+
+```python
+identity(value, game=None)
+```
+
+Validate the process identity against the selected game path.
+
+```python
+watch_game_exit(expected, *, platform, ready, record, game=None)
+```
+
+No memory access, retries, process discovery, or reset on API shutdown.
+
+```python
+arm_game_exit_cursor_reset(expected, *, game=None)
+```
+
+Called after an API client has verified its exact game connection.
+
+```python
+main(argv=None)
+```
+
+Watcher command-line entry point for the trusted host.
 
 ### Windows
 
 ```python
 __init__(self)
 ```
+
+`@staticmethod`
 
 ```python
 checked(value)
@@ -458,25 +538,11 @@ close(self, handle)
 reset(self)
 ```
 
-```python
-watch_game_exit(expected, *, platform, ready, record)
-```
-
-No memory access, retries, process discovery, or reset on API shutdown.
-
-```python
-arm_game_exit_cursor_reset(expected)
-```
-
-Called after an API client has verified its exact game connection.
-
-```python
-main()
-```
-
 ## scapi.events
 
 [Source](../scapi/events.py)
+
+Read recorded events through the bound journal. A historical event retains its observation time and does not establish a current sighting.
 
 ### EventLog
 
@@ -502,9 +568,21 @@ head(self)
 read(self, *, limit, cursor=None)
 ```
 
+A `visible_death` row carries `sequence`, `observed_tick_ms`, `received_monotonic_ns`, `relation` (`own` or `enemy`), `category` (`unit` or `building`) and `appearance_token`. Except for larvae it includes `position` and `position_basis="observed_visible_point"`. With the runtime knowledge binding it includes the same `entity_token` and `type_token` as the view, plus `name` when learned. An unbound journal reader receives no scoped identity or name.
+
 ## scapi.experience
 
 [Source](../scapi/experience.py)
+
+```python
+execute_role_experience(store, *, role, args, runtime_run_ref, offline=False)
+```
+
+One validated, role-owned execution path for host and offline CLI.
+
+Authored notes remain player_authored_not_api_verified in the store. This
+boundary adds ergonomic defaults and run_ref handling only; rejection
+details are fixed strings so SQL, paths and tracebacks never escape.
 
 ### ExperienceStore
 
@@ -568,19 +646,23 @@ Host-owned GUI page of this role's latest claims, in the same SQLite.
 
 ### _RoleExperienceResult
 
-```python
-execute_role_experience(store, *, role, args, runtime_run_ref, offline=False)
-```
-
-One validated, role-owned execution path for host and offline CLI.
-
-Authored notes remain player_authored_not_api_verified in the store. This
-boundary adds ergonomic defaults and run_ref handling only; rejection
-details are fixed strings so SQL, paths and tracebacks never escape.
+Internal implementation detail.
 
 ## scapi.fog_appearance
 
 [Source](../scapi/fog_appearance.py)
+
+```python
+learn_visible_buildings(rgb, frame_width, frame_height, viewport)
+```
+
+Learn new named sightings from one confirmed frame, with no image encoding or matching.
+
+```python
+inspect_viewport(rgb, frame_width, frame_height, minimap, viewport)
+```
+
+Build current display evidence. Optional names require a fresh camera confirmation.
 
 ### FogAppearanceStore
 
@@ -600,21 +682,124 @@ remember(self, samples)
 close(self)
 ```
 
+## scapi.game_install
+
+[Source](../scapi/game_install.py)
+
+Trusted host inspection of a selected local installation. The helpers read file metadata without starting the game or looking for a process.
+
 ```python
-learn_visible_buildings(rgb, frame_width, frame_height, viewport)
+resolve_game_executable(executable: str | os.PathLike[str] | None=None) -> str
 ```
 
-Learn new named sightings from one confirmed frame, with no image encoding or matching.
+Resolve the explicit executable first, then `SCAPI_GAME_EXE`, then the built-in default. The path must be a local, drive-absolute path to `StarCraft.exe`.
 
 ```python
-inspect_viewport(rgb, frame_width, frame_height, minimap, viewport)
+game_path_key(value: str | os.PathLike[str]) -> str
 ```
 
-Build current display evidence. Optional names require a fresh camera confirmation.
+Normalize a path for a case-insensitive identity comparison.
+
+```python
+inspect_game_install(executable: str | os.PathLike[str] | None=None) -> GameInstall
+```
+
+Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v63 loader also supports a selected path.
+
+### GameInstall
+
+Frozen dataclass fields
+
+```python
+executable: Path
+save_dir: Path
+version_matches: bool
+native_loader_path_matches: bool
+```
+
+## scapi.harvesting
+
+[Source](../scapi/harvesting.py)
+
+Internal projection of the optional `SCAPI_HarvestV1` table. The host matches the epoch, request serial, operation and entity identity before joining worker jobs to a view or roster.
+
+```python
+read_assignments(client, state, count, operation)
+```
+
+Read the matching worker table. A missing export returns `None`. A changed source or inconsistent row raises `HarvestChanged`.
+
+```python
+mark_gatherer(row, assignment)
+```
+
+Update one row in place. A gatherer uses its resource marker, a constructing SCV uses its work site, and a repairing SCV keeps its observed position and gains `repairing: true`.
+
+```python
+attach_own_assignments(assignments, by_identity, types, eligibility)
+```
+
+Join jobs only within this owned roster. Link `builder` and `construction_target`, and count mineral and gas workers at the observed return depot. Workers without a matched depot contribute to the unassigned counts.
+
+### HarvestChanged
+
+Inherits from `ValueError`.
+
+### Assignment
+
+Named tuple fields
+
+```python
+kind: str
+position: dict | None
+depot: int
+```
+
+## scapi.high_speed
+
+[Source](../scapi/high_speed.py)
+
+Internal reduction of launched Interceptors already visible in the current camera. The public view omits individual fighter rows.
+
+```python
+interceptor_summary(visible, viewport)
+```
+
+Group visible fighters by relation under `interceptors`. Each group has the total `count` and a sorted list of distinct occupied `cells`. Number the current camera’s 3 × 3 grid from left to right and top to bottom, from 1 to 9. An empty view returns `{}`. An out-of-view coordinate returns `None` and the caller rejects the inconsistent observation.
+
+## scapi.larva
+
+[Source](../scapi/larva.py)
+
+The host joins the optional `SCAPI_LarvaV1` table to the same view. The Operator uses [Stage5](#scapistage5) selection operations through the host. These helpers expose no larva coordinates.
+
+```python
+read_broods(client, state)
+```
+
+Read counts by mother identity for this view. An absent export yields an empty mapping. A missing entry leaves the count unknown. A changed table raises `BroodChanged`.
+
+```python
+attach_broods(knowledge, units, broods)
+```
+
+Attach `larva_count`, including an observed zero, only to the matching own Hatchery, Lair or Hive. An unmatched or ineligible mother invalidates the join.
+
+```python
+select_larva(api, mother_token=None)
+```
+
+With a mother token, recheck that exact visible own base and select one eligible larva at random. Without a token, request native same-type selection across the operable view. Neither form issues a production order.
+
+### BroodChanged
+
+Inherits from `ValueError`.
 
 ## scapi.lifecycle
 
 [Source](../scapi/lifecycle.py)
+
+Trusted host control of readiness, input authority and recovery. These methods do not grant an agent control of a session.
 
 ### Lifecycle
 
@@ -688,7 +873,7 @@ Pixel coordinates are absolute logical screen pixels. Bounds include left/top
 and exclude right/bottom. Markers are candidate color regions, not entities.
 
 ```python
-read_minimap_display(target, geometry, *, capture=None, viewport=None)
+read_minimap_display(target, geometry, *, capture=None, viewport=None, confirm_player_colors=None)
 ```
 
 Sample the exact game through the host's synchronous capture callback.
@@ -698,6 +883,8 @@ before and after copying fresh pixels. On success the callback returns a
 dictionary with status='captured', width=640, height=480 and packed RGB bytes.
 It can also return a failure dictionary with a reason. Saved frames are
 outside this contract.
+
+When provided, `confirm_player_colors` checks the palette immediately after capture. A palette change invalidates the legend while leaving the captured pixels available.
 
 ## scapi.nuclear_observation
 
@@ -719,6 +906,8 @@ A no-longer-current event identifies the previous marker by its token and relati
 
 ### ObservationDeadlineExceeded
 
+Inherits from `RuntimeError`.
+
 ### ObservationReadBudget
 
 ```python
@@ -735,6 +924,8 @@ reader(self, reader)
 
 ### _BudgetedReader
 
+Internal implementation detail.
+
 ```python
 __init__(self, reader, budget)
 ```
@@ -747,11 +938,121 @@ read(self, address, size)
 metadata(self)
 ```
 
+## scapi.observation_delivery
+
+[Source](../scapi/observation_delivery.py)
+
+The host may combine unsent position changes. Once a record enters the durable outbox, later movement cannot rewrite it.
+
+```python
+position_patch(record)
+```
+
+Recognize positional, motion and clock changes in `observe_view` and `own_units` patches. A change to identity, membership or another field closes the segment.
+
+### ObservationDelivery
+
+```python
+__init__(self, publish, outbox, difference, witness, *, interval, clock=time.monotonic)
+```
+
+```python
+blocked(self)
+```
+
+Check the outbox for pending non-learning deliveries, falling back to its general pending check when needed.
+
+```python
+before_action(self)
+```
+
+Discard a deferred selection position whose ticket the next action could invalidate.
+
+```python
+flush(self, *, boundary=False)
+```
+
+Offer pending positions when due. A boundary forces the pending segment to close.
+
+```python
+publish(self, records, advances=None, handoff_receipts=None, *, boundary=False)
+```
+
+Stage changes against the last durable snapshot. Advance the queued baseline only after a successful handoff. Completed-observation receipts travel separately from deferred movement.
+
+## scapi.observation_schedule
+
+[Source](../scapi/observation_schedule.py)
+
+Scheduling for the single mailbox owner. Periods, deadlines and elapsed costs use seconds on a monotonic clock. Only `later_tick` compares the native millisecond counter.
+
+```python
+later_tick(observed, finished)
+```
+
+Compare unsigned 32-bit native millisecond ticks across wraparound. Equality and a difference of half the clock range are not later.
+
+### ObservationSchedule
+
+```python
+__init__(self, period, calm, hold)
+```
+
+```python
+wake(self, now, *, action=False)
+```
+
+```python
+action(self, now)
+```
+
+```python
+view_interval(self, now)
+```
+
+```python
+position_interval(self, now)
+```
+
+```python
+inspect(self, state, now)
+```
+
+Check for a map, camera or control change and update sampling eligibility. A free-running tick alone does not trigger a read.
+
+```python
+plan(self, now, *, force=False)
+```
+
+Return the due flags for static geometry, resources and the own roster, in that order.
+
+```python
+choose(self, now, *, selected, blocked, scan_due)
+```
+
+Choose a current-selection read, a viewport read or no extra read. A due ordinary scan still gets a turn.
+
+```python
+measured(self, elapsed)
+```
+
+```python
+fits(self, remaining)
+```
+
+Require measured comparable work, a timing margin and time for a control poll before using the remaining budget.
+
+```python
+wait(self, now, *, blocked, selected)
+```
+
+Return the nonnegative delay to the next eligible hint, view or selection deadline.
+
 ## scapi.panel_card
 
 [Source](../scapi/panel_card.py)
 
-### TextBudgetRequired
+Internal readers for the real selected HUD and command card. The host retains the current button tickets. Stored labels alone cannot authorize an action.
 
 ```python
 visible_ammunition(reader, state, *, _budget=None)
@@ -770,21 +1071,23 @@ Private identity checks for the actual selected own group, even offscreen.
 Reads no global unit list and grants no new learned values or skill names.
 
 ```python
+group_card_temporary(member_stamp)
+```
+
+A temporary group card remains actionable. Its labels cannot teach the regular command set.
+
+```python
+visible_egg_hatch(reader, state, text, *, _budget=None)
+```
+
+Read the target label and visible progress percentage for a single selected own Egg. The icon and progress bar must match the current selection. Missing or stale display evidence supplies no target or progress. Neither value becomes type knowledge.
+
+```python
 visible_work_progress(reader, state)
 ```
 
 Read the displayed progress percentage from the visible stat panel (never a hidden engine timer).
 No remaining time, estimated duration or offscreen progress is inferred.
-
-### PanelText
-
-```python
-__init__(self, reader, budget, encoding)
-```
-
-```python
-string(self, address)
-```
 
 ```python
 read_button_cost(reader, delta, category, argument, owner=None)
@@ -812,9 +1115,25 @@ requirement id before resolving it. Text-budget exhaustion propagates.
 read_own_card(reader, state, text)
 ```
 
+### TextBudgetRequired
+
+Inherits from `Exception`.
+
+### PanelText
+
+```python
+__init__(self, reader, budget, encoding)
+```
+
+```python
+string(self, address)
+```
+
 ## scapi.panel_knowledge
 
 [Source](../scapi/panel_knowledge.py)
+
+The host stores learned values separately from the current selection. A foreign single selection can exhaust its visible attributes and clear `unlearned` while the catalog still reports `partial_learned`. Completing the type requires a normal owned card and the applicable attributes.
 
 ```python
 panel_token(salt, category, value)
@@ -986,6 +1305,8 @@ has_name_history(self, kind)
 
 One indexed existence check, without loading other mission names.
 
+`@staticmethod`
+
 ```python
 canonical(profile)
 ```
@@ -1050,6 +1371,14 @@ build_options(self, kind, current=None, learn=False)
 
 Current mission permission wins; older learned lists remain historical.
 
+`@classmethod`
+
+```python
+temporary_card(cls, kind, card)
+```
+
+Recognize transitional controls such as Unburrow, a lifted building’s Land command or a cancel-only submenu. Cancel Morph is the ordinary Egg card regardless of the hatching target.
+
 ```python
 observe_unit_capabilities(self, kind, *, name=None, card=None, build_options=None, work_progress=None)
 ```
@@ -1095,6 +1424,8 @@ ack_observations(self, receipts)
 commit(self)
 ```
 
+`@contextmanager`
+
 ```python
 observation_scope(self, scope)
 ```
@@ -1103,6 +1434,8 @@ Bind old completed evidence to its original run in this same store.
 
 Rule-compatible learned values remain reusable. Owner grades, names,
 tokens and mission build permissions cannot contaminate a newer run.
+
+`@contextmanager`
 
 ```python
 transaction(self)
@@ -1192,6 +1525,8 @@ validate_armed_settings(snapshot, settings)
 
 [Source](../scapi/player_runtime.py)
 
+Trusted host dispatch and lifecycle integration. A host must check role permissions and request scope before forwarding an operation. A method defined elsewhere in this reference does not automatically become a dispatch operation.
+
 ```python
 ticket(value, kind)
 ```
@@ -1217,6 +1552,8 @@ experience_for(self, role)
 ```
 
 Role notebook when configured; the legacy shared store otherwise.
+
+`@property`
 
 ```python
 shared_experience_active(self)
@@ -1276,14 +1613,44 @@ handle(self, request)
 after_public_delivery(self, result, op)
 ```
 
-Host only AFTER emit+flush of this final projected public response.
+Trusted host callback for the final projected response. Invoke it only after the host has emitted and flushed that response. A local write alone cannot establish model receipt.
+
+## scapi.player_slots
+
+[Source](../scapi/player_slots.py)
+
+Internal projection of map slots and minimap colors. A palette entry does not establish that a player has a unit at a particular point.
+
+```python
+public_player_slot(owner)
+```
+
+Convert a verified zero-based owner to a one-based `player_slot` from 1 through 12. Invalid input returns `None`.
+
+```python
+read_player_colors(reader, game_base)
+```
+
+Read slot colors and minimap display overrides independently of the observed unit list.
+
+```python
+read_current_player_colors(client, observation)
+```
+
+Check the active map and epoch before and after the palette read. A mismatch makes the legend unavailable.
+
+```python
+project_player_color_legend(geometry)
+```
+
+Keep slot colors in the automatic projection and remove frame-specific `display_overrides`.
 
 ## scapi.png
 
 [Source](../scapi/png.py)
 
 ```python
-encode_rgb_png(width: int, height: int, rgb: bytes)
+encode_rgb_png(width: int, height: int, rgb: bytes) -> bytes
 ```
 
 Encode packed 24-bit RGB bytes into a standard lossless PNG using stdlib only.
@@ -1299,12 +1666,6 @@ resource_sites(api, *, unit_budget, include_selected_amount=False)
 ## scapi.resources
 
 [Source](../scapi/resources.py)
-
-### _SnapshotRejected
-
-```python
-__init__(self, reason, status='rejected')
-```
 
 ```python
 resource_snapshot(client, expected_epoch)
@@ -1323,6 +1684,14 @@ slots are unavailable. Epoch/process changes, in-flight requests, lifecycle
 drift, frame changes or differing repeated totals return no partial data.
 No automatic retry, pause, selection, camera, learning or action occurs.
 
+### _SnapshotRejected
+
+Internal implementation detail.
+
+```python
+__init__(self, reason, status='rejected')
+```
+
 ## scapi.selection_values
 
 [Source](../scapi/selection_values.py)
@@ -1335,9 +1704,13 @@ selected_own_values(reader, game_base, pointer, kind, selected)
 
 [Source](../scapi/stage4.py)
 
+Shared observation and selection behavior. [Stage5](#scapistage5) supplies the active transport and overrides selected methods.
+
 ```python
 selected_panel_result(reply, knowledge=None, card=None, profiles=None, weapon_names=None, weapon_evidence=None, reused_weapons=None, commit=True, incomplete_building=False, status_text=None, work_progress=None)
 ```
+
+Project current selected values and applicable learned details. A temporary owned card can leave `fully_known` in place for a known type, but cannot complete an unknown type. Only the actual selected status establishes `Unpowered`.
 
 ### Stage4
 
@@ -1379,7 +1752,17 @@ selected_panel(self, ticket, *, learn_details=False, text_budget_bytes=None, enc
 
 [Source](../scapi/stage5.py)
 
+Current Python interface for a host-bound game. The host collects observations and supplies action tickets. The Operator submits permitted gameplay actions through the host. Menu control, observation acknowledgements and diagnostic reads stay with the host.
+
+```python
+action_result(reply)
+```
+
+Project native outcomes; a second pending reply stays a clean rejection.
+
 ### ButtonTicket
+
+Frozen dataclass fields
 
 ```python
 pid: int
@@ -1393,6 +1776,8 @@ slot: int
 
 ### TargetTicket
 
+Frozen dataclass fields
+
 ```python
 pid: int
 process_creation: int
@@ -1405,6 +1790,8 @@ queued_order: int = 0
 
 ### ProductionTicket
 
+Frozen dataclass fields
+
 ```python
 pid: int
 process_creation: int
@@ -1416,6 +1803,8 @@ queue_generation: int
 
 ### CargoTicket
 
+Frozen dataclass fields
+
 ```python
 pid: int
 process_creation: int
@@ -1426,30 +1815,19 @@ cargo_generation: int
 slot: int
 ```
 
-```python
-action_result(reply)
-```
-
-Project native outcomes; a second pending reply stays a clean rejection.
-
 ### Stage5
 
 ```python
 drain_observations(self, *, encoding='cp1252')
 ```
 
-Host-only serial drain; completed legal learning commits before ack.
-
-Called by the unique host worker periodically and before game actions.
-No Agent query, thread, selection or menu action is required. Build
-options are mission-permitted loaded submenu entries; current enabled
-state and operation references remain properties of the current card.
+The sole host worker drains completed observations periodically and before game actions. Learning commits before the native acknowledgement. No agent request, selection or menu action is required. The loaded build menu describes mission permissions. Only the current command card supplies live enabled states and actionable tickets.
 
 ```python
 ack_observations(self, receipts)
 ```
 
-Host-only ack AFTER durable information outbox enqueue, not emit.
+The host acknowledges stored observations only after durable outbox enqueue. This handoff does not establish model receipt.
 
 ```python
 remembered_building_changes(self, *, after_sequence, limit, text_budget_bytes)
@@ -1491,11 +1869,7 @@ Trusted host protection only, through the actual native Game Menu.
 visible_phase(self, *, max_age_ms)
 ```
 
-Host-only availability/freshness; v50 cannot emit a visible stage.
-
-max_age_ms is chosen by the host's current handoff contract. This read
-does not issue a game request, enable CU, arm actions or infer playing.
-The caller adds its own run/capture generation to the returned binding.
+Host-only availability and freshness check. The default ABI 27 transport lacks phase fields. The optional [ABI 28 diagnostic](#toolsstage5_visible_phase_client) can report a fresh sample but cannot confirm a visible game stage. `max_age_ms` comes from the host handoff contract. This read neither issues a game request nor enables computer control. The caller adds its run and capture generation to the returned binding.
 
 ```python
 placement_preview(self, ticket, x, y, *, anchor='main_building_top_left')
@@ -1522,6 +1896,8 @@ Return current unit observations together with the viewport grid.
 Publishes both unit and terrain buffers in the same native request (introduced in protocol 17; current default is protocol 27).
 The default grid budget covers the complete native viewport without truncating cells; an explicit smaller budget is also accepted.
 
+The `interceptors` groups contain `count` and occupied `cells` in the current camera’s 3 × 3 grid. Scarabs use visible rows with `projectile="scarab"`. Neither kind requests learning. The matching bridge can also supply `larva_count` and `visible_effects`. See [campaign observations](API.md#campaign-observations).
+
 ```python
 resource_sites(self, *, unit_budget, include_selected_amount=False)
 ```
@@ -1540,10 +1916,14 @@ own_units(self, *, unit_budget, text_budget_bytes, encoding)
 
 Current own entities and positions, independent of the camera.
 
-One row per entity; no regional grouping, estimates or detailed stats.
+One row per reported entity. Receiving bases count workers by observed return target.
 Text budget counts UTF-8 label bytes in all returned rows. Unsupported
 containment positions are explicit nulls, never old coordinates.
 Larva locations are omitted while their entities/names remain present.
+With native gathering support, own gathering rows mark the resource site or null.
+On the matching bridge, `constructing` SCVs use the construction site with paired `construction_target` and `builder` tokens. `repairing` is present only while repairing. The own roster excludes Interceptors. Visible brood counts, launched fighter groups, Scarab positions and spell areas belong to the current viewport. See [observation fields](API.md#campaign-observations).
+Eligible receiving bases carry `gatherers` and the roster carries `unassigned_gatherers`, both keyed by `mineral` and `gas`.
+`bounds_px` is the inclusive left, top, right and bottom extent in pixels, or null. The field is also present on every visible unit and building, including foreign units.
 
 ```python
 selected_members_for_ticket(self, ticket, *, text_budget_bytes=65536, encoding='cp1252', reuse_own_snapshot=False)
@@ -1551,10 +1931,7 @@ selected_members_for_ticket(self, ticket, *, text_budget_bytes=65536, encoding='
 
 Join an already observed live ticket to lawfully selected own values.
 
-This is the same selected_own_values path as current_selection, without
-the redundant initial ticket probe when a foreground action already
-returned the live ticket. A missing local member falls back once to a
-fresh own snapshot; unselected or enemy pointers never acquire values.
+This uses the same selected values as `current_selection` and skips its initial ticket probe when a foreground action already returned the live ticket. A missing own member requires a fresh roster. With worker tracking enabled, a changed or unreadable worker revision also requires a fresh roster before returning cached job information. A revision alone supplies no job, health or completion facts. Enemy pointers never acquire values.
 
 ```python
 current_selection(self, *, text_budget_bytes=65536, encoding='cp1252', reuse_own_snapshot=False)
@@ -1564,8 +1941,7 @@ Current real selection, with names/positions of its own members.
 
 Ownership lookup uses the same current own snapshot. Enemy selections
 do not acquire any off-screen name, position or dynamic value here.
-A caller that just sampled own_units in this epoch may reuse that
-snapshot; any missing local member falls back to one fresh sample.
+A caller can reuse a recent own snapshot from this epoch under the membership and worker revision checks above.
 
 ```python
 __init__(self, pid, *, knowledge_path=None, bookmark_path=None, building_memory_path=None, shared_knowledge_path=None, knowledge_mode='official_standard')
@@ -1590,6 +1966,8 @@ Read previously observed buildings and their last recorded positions.
 ```python
 selected_panel(self, ticket, *, learn_details=False, text_budget_bytes=None, encoding=None)
 ```
+
+A stable single selection learns permitted details after the configured interval, normally two seconds. A newly powered building needs a valid normal card for the full interval to complete missing knowledge. A single selected own Egg can immediately show current HP, `hatching_target` and `work_progress.percent`. Changing eggs does not require learning the type again.
 
 ```python
 building_memory_status(self)
@@ -1623,11 +2001,13 @@ get_view(self, slot, *, text_budget_bytes)
 recall_view(self, slot)
 ```
 
+`@staticmethod`
+
 ```python
 control_guide()
 ```
 
-Current interface contracts; automatic information, no play advice.
+Return the current interface guide. The [native observation logic](../native/stage4_observation.h) preserves the configured `details_wait_ms` interval during camera movement while the same single-selection panel remains valid and its relevant rules stay unchanged. A change of selection restarts the interval. See [HUD learning](API.md#2-session-lifecycle-in-five-steps) and the [feature guide](FEATURES.md#english).
 
 ```python
 consume_learned_group_card(self)
@@ -1641,6 +2021,8 @@ never part of ``command_card``'s public return dict.
 ```python
 command_card(self, ticket, *, text_budget_bytes, encoding)
 ```
+
+Return the current owned selection’s buttons, enabled state and tickets. Use this live result for actions, including temporary controls. A stable same-type group can learn shared labels without completing single-unit knowledge.
 
 ```python
 activate_button(self, button, *, queued=False)
@@ -1668,8 +2050,17 @@ cancel_all_production(self, production, *, confirmation_timeout=2.0)
 Request clearing this queue through individually charged actions.
 
 ```python
-select_at(self, x=None, y=None, *, add=False, entity_token=None)
+select_same_type(self, x=None, y=None, *, larva=None)
 ```
+
+Use a point or `larva=True` alone. The latter uses native same-type selection for up to 12 own operable screen larvae across broods. The live Select Larva button on a selected base is the separate brood selection path. All three paths require the returned selection and current command card for subsequent production. The two new argument forms require the optional `SCAPI_LarvaV1` export.
+
+```python
+select_at(self, x=None, y=None, *, add=False, entity_token=None, gathering=None, larva_of=None)
+```
+
+Select by point, visible own token, gathering filter or `larva_of`. Pass a visible own Hatchery, Lair or Hive entity token as `larva_of` alone to select one random selectable larva of that exact mother. A missing mother or empty candidate set never substitutes another brood.
+With the optional worker table, `gathering='mineral'` or `gathering='gas'` alone selects one random matching own worker in the operable view. Ordinary `select_box` uses actual workers in the box, including gatherers whose resource marker lies outside it.
 
 ```python
 target_at(self, target, x=None, y=None, *, entity_token=None)
@@ -1823,7 +2214,7 @@ Power is specific to the actual active placement type,
 and is unknown unless its complete candidate footprint is legally visible.
 
 ```python
-terrain_from_reply(api, result, *, tile_budget)
+terrain_from_reply(api, result, *, tile_budget, metadata_only=False)
 ```
 
 Decode the terrain attachment committed by observe-view's same request.
@@ -1875,6 +2266,15 @@ merge_known(old, new)
 
 Unknown/obscured subcells do not erase legitimately learned geometry.
 
+```python
+project_automatic_view(view)
+```
+
+Automatic wire keeps UI metadata; fixed map lives in SQLite.
+
+Existing remembered_buildings updates remain the independent building overlay.
+Placement still uses the actual native preview, never this historical map.
+
 ### TerrainReference
 
 ```python
@@ -1892,9 +2292,13 @@ operable-viewport mask must cover every old footprint tile before recording an
 observed absence. Resource amount is admitted only by a successful real
 selection's one-shot UI read, never by an automatic census.
 
+`@staticmethod`
+
 ```python
 geometry_qualification(cell)
 ```
+
+`@staticmethod`
 
 ```python
 geometry(cell)
@@ -1918,15 +2322,6 @@ creep_fog, and a rectangle tile with no stored row is unknown.
 ```python
 read(self, args)
 ```
-
-```python
-project_automatic_view(view)
-```
-
-Automatic wire keeps UI metadata; fixed map lives in SQLite.
-
-Existing remembered_buildings updates remain the independent building overlay.
-Placement still uses the actual native preview, never this historical map.
 
 ## scapi.terrain_semantics
 
@@ -1979,22 +2374,19 @@ Record scope provenance only; internal panel names grant no Tip gates.
 observe_button_names(self, names, *, source_ref)
 ```
 
-Trusted host only, after the final public response has been flushed.
-
-Pass eligible enabled labels actually delivered by command_card. This is
-not a player tool accepting arbitrary assertions. Unknown labels are not
-stored and no index or additional label is returned.
+Trusted host hook for enabled button labels from the final delivered command card. After flushing the response, pass only the eligible labels actually delivered. Arbitrary input and unknown labels cannot unlock a Tip.
 
 ```python
 observe_public_names(self, names, *, source_ref)
 ```
 
-Trusted host only, after flushing the final successful public result.
+Trusted host hook for name fields in the final successful public result after flushing, including completion names without a public type ID. Retain the Tip gate and its provenance. Ignore internal panel names, Tip text, event free text, intermediate reads and inferred labels.
 
-Extract only actual public name fields, including completion names with
-no public type ID; keep resulting Tip gate + provenance, not another unit
-catalog. Never use internal panel_name, Tip text, event free text, failed
-responses, intermediate reads or inferred labels as ingestion sources.
+```python
+observe_view_signals(self, view, *, source_ref)
+```
+
+Use only an acknowledged public view to evaluate sighting-based Tips. A Carrier by itself establishes no Interceptor launch.
 
 ```python
 pending(self, *, limit, text_budget_bytes, capabilities=(), startup_only=False)
@@ -2016,12 +2408,6 @@ Acknowledge only previously offered IDs; no name or skill unlocks.
 
 [Source](../scapi/ui_counters.py)
 
-### _ReadBudget
-
-```python
-__init__(self, result)
-```
-
 ```python
 ui_counters_snapshot(client, expected_epoch, *, text_budget_bytes=65536, control_budget=64, encoding='cp1252', _budget=None)
 ```
@@ -2033,6 +2419,32 @@ malformed linked lists return no partial counters. Budget replies are read
 requirements rather than truncation or a persistent limit on displayed UI.
 One cooperative time budget covers reads and validation, including retries
 when Stage5 passes the same internal budget. No OS read is interruptible.
+
+### _ReadBudget
+
+Internal implementation detail.
+
+```python
+__init__(self, result)
+```
+
+## scapi.unit_bounds
+
+[Source](../scapi/unit_bounds.py)
+
+The host reads pixel extents only for types already admitted to a visible or owned-unit observation. Extents alone never reveal a hidden center or provide a click point.
+
+### UnitBounds
+
+```python
+__init__(self, client, state)
+```
+
+```python
+for_kind(self, kind)
+```
+
+Return `bounds_px` as the inclusive pixel extents `[left, top, right, bottom]` relative to the center. Geometry that cannot be validated yields `None` without dropping the unit.
 
 ## scapi.view_bookmarks
 
@@ -2082,9 +2494,33 @@ read_coords(self, slot)
 
 Controller-only recall input; no labels or notes are materialized.
 
+## scapi.visible_effects
+
+[Source](../scapi/visible_effects.py)
+
+Internal projection of rendered Dark Swarm and Psionic Storm areas. The view can contain multiple overlapping areas, including spells over empty ground.
+
+```python
+bind_visible_effects(client, base, image_size)
+```
+
+Bind the optional `SCAPI_VisibleEffectsV1` export when present. Older ABI 27 DLLs can lack this table.
+
+```python
+read_visible_effects(client, state)
+```
+
+Read the same viewport, epoch and publication serial. Each area has a `kind` and clipped `visible_bounds_px`. These bounds describe the rendered image. An empty list clears prior areas, `None` means unsupported, and a torn snapshot raises `EffectsChanged`.
+
+### EffectsChanged
+
+Inherits from `ValueError`.
+
 ## scapi.visible_phase
 
 [Source](../scapi/visible_phase.py)
+
+Host diagnostic projection. The default ABI 27 transport has no phase extension. Even a fresh ABI 28 diagnostic sample leaves `available=False` and `phase='unknown'` because the presentation boundary is unverified.
 
 ```python
 project_visible_phase(before, after, *, pid, process_creation, epoch, now_tick_ms, max_age_ms)
@@ -2173,9 +2609,19 @@ Clone known public frame paths; arbitrary experience contents stay untouched.
 
 [Source](../tools/__init__.py)
 
+Package marker for trusted host, maintenance and diagnostic utilities. Gameplay agents do not invoke these tools.
+
 ## tools.build_native
 
 [Source](../tools/build_native.py)
+
+Offline native build utilities for the host. The default bridge uses v63 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
+
+```python
+wide_path_literal(path)
+```
+
+Encode an exact Windows path as an ASCII-only C wide-string literal for the native build.
 
 ```python
 pe32(path)
@@ -2188,6 +2634,8 @@ compile_native(compiler, arguments)
 ```python
 require_max_path(targets, parser)
 ```
+
+The fixed outputs must each fit the Win32 path limit. The default build also warns if a future episode would exceed that limit even with shorter names.
 
 ```python
 refuse_existing(targets, parser)
@@ -2204,6 +2652,18 @@ main(argv=None)
 ## tools.native_episode_artifacts
 
 [Source](../tools/native_episode_artifacts.py)
+
+```python
+fits_win32_path(path)
+```
+
+Return whether the Windows path fits in fewer than 260 UTF-16 code units, leaving room for the terminator.
+
+```python
+check_episode_paths()
+```
+
+Check the configured episode directory without creating files. The usual names take precedence. Shorter names retain the complete episode identity. If neither pair fits, this raises `ValueError`. Rebuild in a shorter final API directory before using episode transitions.
 
 ```python
 episode_spec(candidate)
@@ -2223,7 +2683,7 @@ approved_episode_loader(loader)
 build_episode_candidate(*, compiler=None)
 ```
 
-Copy unchanged bridge bytes and compile one exact-path loader, once.
+Copy unchanged bridge bytes and compile one exact-path loader, once. Use the returned candidate and loader paths. An overlong pair is rejected before its episode directory is created.
 
 No game/process discovery or injection occurs here. Old images are never
 overwritten or deleted; their private memory remains until ordinary game exit.
@@ -2232,7 +2692,15 @@ overwritten or deleted; their private memory remains until ordinary game exit.
 
 [Source](../tools/native_loader_runtime.py)
 
+```python
+prepare_loader_runtime(source_loader)
+```
+
+Pin a fixed or exact recipe-bound episode loader and inspect its child.
+
 ### NativeLoaderRuntimeError
+
+Inherits from `RuntimeError`.
 
 ```python
 __init__(self, message, receipt)
@@ -2240,27 +2708,49 @@ __init__(self, message, receipt)
 
 ### _GUID
 
+Internal implementation detail.
+
 ### _FILE_INFO
+
+Internal implementation detail.
 
 ### _ACL_INFO
 
+Internal implementation detail.
+
 ### _SID_ATTR
+
+Internal implementation detail.
 
 ### _LUID
 
+Internal implementation detail.
+
 ### _LUID_ATTR
+
+Internal implementation detail.
 
 ### _OVERLAPPED
 
+Internal implementation detail.
+
 ### _STARTUPINFO
+
+Internal implementation detail.
 
 ### _PROCESS_INFO
 
+Internal implementation detail.
+
 ### _Windows
+
+Internal implementation detail.
 
 ```python
 __init__(self)
 ```
+
+`@staticmethod`
 
 ```python
 check(ok, operation)
@@ -2317,12 +2807,6 @@ Release handles; never let file cleanup replace installation ownership.
 A thrown/unknown execution retains its unique copy. Only a returned
 process result or a never-started attempt permits removal.
 
-```python
-prepare_loader_runtime(source_loader)
-```
-
-Pin a fixed or exact recipe-bound episode loader and inspect its child.
-
 ## tools.role_experience_cli
 
 [Source](../tools/role_experience_cli.py)
@@ -2339,20 +2823,26 @@ main(argv=None)
 
 [Source](../tools/session_native_cleanup.py)
 
+Trusted host verification for a specific binding, original snapshot and quiescence receipt. The optional v50 / ABI 28 diagnostic is outside the supported cleanup set.
+
+```python
+game_path(explicit=None)
+```
+
+Resolve a bound game path at call time, using the explicit value, `SCAPI_GAME_EXE` or the built-in default in that order.
+
 ```python
 approved_candidate(candidate)
 ```
 
-### CleanupBlocked
-
 ```python
-validate_original_snapshot(binding, original)
+validate_original_snapshot(binding, original, *, game=None)
 ```
 
 Reject absent/partial/other-run snapshots before any mutation.
 
 ```python
-validate_quiescence(binding, receipt)
+validate_quiescence(binding, receipt, *, game=None)
 ```
 
 ```python
@@ -2369,13 +2859,10 @@ type check or replace a live function's declared signature.
 read_current_inventory(client)
 ```
 
-Future authorized use only: reuse the owned handle, enumerate its modules.
-
-No process discovery and no Client construction. All returned SCAPI state
-reads are from current modules of this exact process, never an old list.
+For authorized cleanup, use the existing owned handle to enumerate the current modules of the exact bound process. This read performs no process discovery or Client construction.
 
 ```python
-verify_native_cleanup(client, *, binding, original, quiescence, drained, inventory_reader=read_current_inventory)
+verify_native_cleanup(client, *, binding, original, quiescence, drained, inventory_reader=read_current_inventory, game=None)
 ```
 
 Independent read-only check; also usable after an unknown request result.
@@ -2383,10 +2870,14 @@ Independent read-only check; also usable after an unknown request result.
 Uses no request(), arm(), ACK, external process exit or API.close(). Missing
 evidence raises CleanupBlocked; mismatches return fully_withdrawn:false.
 
+### CleanupBlocked
+
+Inherits from `RuntimeError`.
+
 ### NativeCleanupAttempt
 
 ```python
-__init__(self, *, binding, original)
+__init__(self, *, binding, original, game=None)
 ```
 
 ```python
@@ -2397,15 +2888,7 @@ execute(self, client, *, quiescence, drain_after_stop, inventory_reader=read_cur
 
 [Source](../tools/stage2_readprobe.py)
 
-### ProbeError
-
-```python
-__init__(self, code, message, **details)
-```
-
-```python
-record(self)
-```
+Host diagnostics for the selected executable and process identity. Keep process handles, addresses and unprojected reads private.
 
 ```python
 number(value)
@@ -2420,24 +2903,66 @@ path_key(path)
 ```
 
 ```python
+resolve_target(target=None)
+```
+
+Resolve the selected executable at call time without process discovery.
+
+```python
+load_profile(target=None)
+```
+
+Return the selected executable’s identity profile without reading game memory.
+
+```python
 module_address(module, rva, size)
+```
+
+```python
+main(argv=None)
+```
+
+Read-only process and module probe for the selected installation.
+
+### ProbeError
+
+Inherits from `Exception`.
+
+```python
+__init__(self, code, message, **details)
+```
+
+```python
+record(self)
 ```
 
 ### PROCESSENTRY32W
 
+Inherits from `C.Structure`.
+
 ### MODULEENTRY32W
 
+Inherits from `C.Structure`.
+
 ### MEMORY_BASIC_INFORMATION
+
+Inherits from `C.Structure`.
 
 ### WinAPI
 
 ```python
-__init__(self)
+__init__(self, target=None)
 ```
 
 ```python
 failure(self, operation, **details)
 ```
+
+```python
+target_path(self, target=None)
+```
+
+Use the explicit target, then the constructor target, then the current environment and default.
 
 ```python
 image_path(self, handle)
@@ -2448,11 +2973,11 @@ snapshot(self, flags, pid)
 ```
 
 ```python
-processes(self)
+processes(self, target=None)
 ```
 
 ```python
-module(self, pid)
+module(self, pid, target=None)
 ```
 
 ### WinReader
@@ -2481,9 +3006,13 @@ read(self, address, size)
 
 [Source](../tools/stage3_client.py)
 
-### State
+Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v63 / ABI 27.
 
-### MailboxBusyError
+```python
+resolve_target(target=None)
+```
+
+Resolve the selected executable at call time. The host compares the process image with the expected path before accepting the binding.
 
 ```python
 dll_export_rva(name, dll_path=DLL, state_type=State)
@@ -2491,10 +3020,18 @@ dll_export_rva(name, dll_path=DLL, state_type=State)
 
 Read the one built PE's named export; reject forwarded/out-of-image data.
 
+### State
+
+Inherits from `C.Structure`.
+
+### MailboxBusyError
+
+Inherits from `ValueError`.
+
 ### Client
 
 ```python
-__init__(self, pid)
+__init__(self, pid, expected_path=None)
 ```
 
 ```python
@@ -2517,11 +3054,19 @@ request(self, op, x=0, y=0, epoch=None, selection=None, timeout=5.0, *, x2=0, y2
 
 [Source](../tools/stage4_client.py)
 
+Intermediate transport for attention settings and the single event acknowledger. The v63 client inherits these methods.
+
 ### State
+
+Inherits from [`tools.stage3_client.State`](#toolsstage3_client).
 
 ### EventAcknowledgerActiveError
 
+Inherits from `RuntimeError`.
+
 ### Client
+
+Inherits from [`tools.stage3_client.Client`](#toolsstage3_client).
 
 ```python
 configure_attention(self, *, view_ms, dynamic_ms, detail_ms, contact_ms)
@@ -2537,12 +3082,22 @@ Explicit development value; this does not choose a production policy.
 
 [Source](../tools/stage4_event_collector.py)
 
+Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v63 / ABI 27. Only the designated acknowledger may advance the native cursor.
+
 ```python
 record_hash(data)
 ```
 
 ```python
 decode_slot(raw, sequence, epoch)
+```
+
+```python
+write_status(path, value)
+```
+
+```python
+main(*, client_factory=Client, evidence_stage='stage4', evidence_root=None)
 ```
 
 ### StreamReader
@@ -2567,14 +3122,6 @@ acknowledge(self, next_sequence)
 close(self)
 ```
 
-```python
-write_status(path, value)
-```
-
-```python
-main(*, client_factory=Client, evidence_stage='stage4', evidence_root=None)
-```
-
 ## tools.stage4_event_journal
 
 [Source](../tools/stage4_event_journal.py)
@@ -2585,19 +3132,35 @@ __all__ = ['AppendResult', 'EVENT_TEXT_BYTES', 'Event', 'Journal', 'JournalClose
 
 ### JournalError
 
+Inherits from `Exception`.
+
 ### JournalValidationError
+
+Inherits from `JournalError`, `ValueError`.
 
 ### JournalConflict
 
+Inherits from `JournalError`.
+
 ### JournalOrderError
+
+Inherits from `JournalError`.
 
 ### JournalClosedError
 
+Inherits from `JournalError`.
+
 ### JournalSchemaError
+
+Inherits from `JournalError`.
 
 ### JournalCursorError
 
+Inherits from `JournalValidationError`.
+
 ### Event
+
+Frozen dataclass fields
 
 ```python
 sequence: int
@@ -2612,6 +3175,8 @@ text_bytes: int | None = None
 ```
 
 ### JournalEvent
+
+Frozen dataclass fields
 
 ```python
 run_id: int
@@ -2631,6 +3196,8 @@ gap: bool
 
 ### RunStatus
 
+Frozen dataclass fields
+
 ```python
 run_id: int
 epoch: int
@@ -2649,6 +3216,8 @@ last_observed_tick: int | None
 
 ### AppendResult
 
+Frozen dataclass fields
+
 ```python
 run_id: int
 inserted: int
@@ -2663,6 +3232,8 @@ missing_sequences: int
 
 ### Page
 
+Frozen dataclass fields
+
 ```python
 events: tuple[JournalEvent, ...]
 next_cursor: str | None
@@ -2672,27 +3243,27 @@ has_more: bool
 ### Journal
 
 ```python
-__init__(self, path: str | Path, *, clock_ns: Callable[[], int]=time.monotonic_ns)
+__init__(self, path: str | Path, *, clock_ns: Callable[[], int]=time.monotonic_ns) -> None
 ```
 
 ```python
-close(self)
+close(self) -> None
 ```
 
 ```python
-start_run(self, epoch: int, *, started_ns: int | None=None)
+start_run(self, epoch: int, *, started_ns: int | None=None) -> int
 ```
 
 Create a new isolated run, even when ``epoch`` was used before.
 
 ```python
-finish_run(self, run_id: int, *, closed_ns: int | None=None)
+finish_run(self, run_id: int, *, closed_ns: int | None=None) -> int
 ```
 
 Mark a run closed.  Existing event rows are untouched.
 
 ```python
-append(self, run_id: int, events: Iterable[Event], *, overflow: bool=False, lost: int=0, ack: Callable[[int], None] | None=None)
+append(self, run_id: int, events: Iterable[Event], *, overflow: bool=False, lost: int=0, ack: Callable[[int], None] | None=None) -> AppendResult
 ```
 
 Append a batch in one transaction.
@@ -2709,11 +3280,11 @@ before retrying that batch. Legacy runs with gaps remain readable
 but cannot receive further appends; explicit recovery is required.
 
 ```python
-status(self, run_id: int)
+status(self, run_id: int) -> RunStatus
 ```
 
 ```python
-read_events(self, run_id: int, *, limit: int, cursor: str | None=None)
+read_events(self, run_id: int, *, limit: int, cursor: str | None=None) -> Page
 ```
 
 Read at most ``limit`` events after ``cursor``.
@@ -2726,13 +3297,27 @@ the whole run.
 
 [Source](../tools/stage5_client.py)
 
+Default transport for v63 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
+
 ### State
 
+Inherits from [`tools.stage4_client.State`](#toolsstage4_client).
+
 ### Client
+
+Inherits from [`tools.stage4_client.Client`](#toolsstage4_client).
+
+```python
+harvest_revision(self)
+```
+
+Return a change hint for worker sampling, or `None` when unavailable. The host still runs its normal census. A hint alone contains no worker assignment.
 
 ```python
 arm(self, enabled, interval_ms=None)
 ```
+
+Trusted host control. An explicit action interval must be an integer of at least 334 milliseconds and less than 2³¹ milliseconds.
 
 ## tools.stage5_visible_phase_client
 
@@ -2743,4 +3328,3 @@ arm(self, enabled, interval_ms=None)
 ### Client
 
 Inherits methods from [`tools.stage5_client.Client`](#toolsstage5_client) using the optional **v50 / ABI 28** visible-phase diagnostic layout.
-

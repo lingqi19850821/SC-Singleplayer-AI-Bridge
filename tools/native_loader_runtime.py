@@ -15,6 +15,10 @@ from tools.native_episode_artifacts import approved_episode_loader
 
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED_LOADERS = (
+    ROOT / 'build/stage5/stage5_loader_v63_selected_path.exe',
+    ROOT / 'build/stage5/stage5_loader_v63_next_episode.exe',
+    ROOT / 'build/stage5/stage5_loader_v62_selected_path.exe',
+    ROOT / 'build/stage5/stage5_loader_v62_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v61_gas_depletion.exe',
     ROOT / 'build/stage5/stage5_loader_v60_offscreen_alerts.exe',
     ROOT / 'build/stage5/stage5_loader_v61_next_episode.exe',
@@ -446,11 +450,11 @@ def prepare_loader_runtime(source_loader):
         runtime.receipt['source_label'] = windows.label(source_handle)
         stage = 'runtime_boundary'
         local = windows.local_app_data()
-        boundary = local / 'SCAPI-Alpha' / 'native-runtime'
-        chain = list(reversed(local.parents)) + [local, local / 'SCAPI-Alpha', boundary]
+        boundary = local / 'SCAPI' / 'native-runtime'
+        chain = list(reversed(local.parents)) + [local, local / 'SCAPI', boundary]
         runtime.receipt['directory_labels'] = []
         for directory in chain:
-            if directory in (local / 'SCAPI-Alpha', boundary):
+            if directory in (local / 'SCAPI', boundary):
                 directory.mkdir(exist_ok=True)
             handle = windows.open(directory, directory=True, share=3)
             runtime.handles.append(handle)

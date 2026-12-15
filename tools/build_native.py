@@ -8,8 +8,34 @@ import json
 import os
 import struct
 import subprocess
+import sys
+
+if __package__:
+    from .native_episode_artifacts import check_episode_paths, fits_win32_path
+else:
+    # A direct 'python -I tools/build_native.py' omits the script directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from native_episode_artifacts import check_episode_paths, fits_win32_path
+    finally:
+        del sys.path[0]
 
 ROOT = Path(__file__).resolve().parents[1]
+STABLE_DLL_NAME = 'scapi_stage5_v63_selected_path.dll'
+STABLE_NEXT_DLL_NAME = 'scapi_stage5_v63_next_episode.dll'
+STABLE_LOADER_NAME = 'stage5_loader_v63_selected_path.exe'
+STABLE_NEXT_LOADER_NAME = 'stage5_loader_v63_next_episode.exe'
+
+
+def wide_path_literal(path):
+    """Encode an exact Windows path as an ASCII-only C wide-string literal.
+
+    Escaping every UTF-16 code unit keeps spaces and CJK out of the compiler
+    command line while still producing the exact bytes verified in the loader.
+    """
+    units = str(PureWindowsPath(path)).encode('utf-16le')
+    return 'L"' + ''.join('\\x%04x' % int.from_bytes(units[i:i + 2], 'little')
+                          for i in range(0, len(units), 2)) + '"'
 
 
 def pe32(path):
@@ -32,7 +58,7 @@ def compile_native(compiler, arguments):
 
 def require_max_path(targets, parser):
     for target in targets:
-        if len(str(PureWindowsPath(target))) >= 260:
+        if not fits_win32_path(target):
             parser.error('exact loader DLL path must fit the existing Win32 MAX_PATH boundary')
 
 
@@ -52,7 +78,7 @@ def main(argv=None):
     parser.add_argument('--tcc', type=Path, required=True, help='existing 32-bit TinyCC executable')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'build/stage5')
     parser.add_argument('--visible-phase-diagnostic', action='store_true',
-                        help='optional v50/ABI28 diagnostic source candidate; default v61/ABI27')
+                        help='optional v50/ABI28 diagnostic source candidate; default v63/ABI27')
     args = parser.parse_args(argv)
     compiler = args.tcc.resolve(strict=True)
     output = args.output_dir.resolve()
@@ -61,10 +87,10 @@ def main(argv=None):
 
     stable = not args.visible_phase_diagnostic
     if stable:
-        dll = output / 'scapi_stage5_v61_gas_depletion.dll'
-        next_dll = output / 'scapi_stage5_v61_next_episode.dll'
-        loader = output / 'stage5_loader_v61_gas_depletion.exe'
-        next_loader = output / 'stage5_loader_v61_next_episode.exe'
+        dll = output / STABLE_DLL_NAME
+        next_dll = output / STABLE_NEXT_DLL_NAME
+        loader = output / STABLE_LOADER_NAME
+        next_loader = output / STABLE_NEXT_LOADER_NAME
         targets = (dll, next_dll, loader, next_loader)
     else:
         dll = output / 'scapi_stage5_v50_visible_phase_diagnostic.dll'
@@ -73,6 +99,12 @@ def main(argv=None):
         targets = (dll, loader)
 
     require_max_path(targets, parser)
+    if stable and output == (ROOT / 'build/stage5').resolve():
+        try:
+            check_episode_paths()
+        except ValueError as error:
+            # An embedding host may only need the fixed pair.
+            print(f'Warning: {error} Fixed builds remain available.', file=sys.stderr)
     refuse_existing(targets, parser)
     # Reserve this build directory against simultaneous builders. No stale lock is deleted.
     output.mkdir(parents=True, exist_ok=True)
@@ -99,8 +131,7 @@ def main(argv=None):
             pe32(next_dll)
             pairs.append((next_dll, next_loader))
         for built_dll, built_loader in pairs:
-            literal = str(PureWindowsPath(built_dll)).replace('\\', '\\\\')
-            define = '-DSCAPI_STAGE5_DLL_PATH=L"' + literal + '"'
+            define = '-DSCAPI_STAGE5_DLL_PATH=' + wide_path_literal(built_dll)
             compile_native(compiler, [*flags, define,
                                       str(ROOT / 'native/stage5_loader.c'),
                                       '-o', str(built_loader), '-luser32'])
