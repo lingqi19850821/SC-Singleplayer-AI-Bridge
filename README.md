@@ -14,6 +14,10 @@
 
 **SC Singleplayer AI Bridge** lets an external AI play original *StarCraft* 1.05 single-player missions. Your host connects the game and the model. The agent acts through the game's selection, command card and targeting rules. It receives the current view, its own roster, permitted alerts and information learned during play.
 
+The project author uses [SC Singleplayer AI Bridge Client](https://github.com/lingqi19850821/SC-Singleplayer-AI-Bridge-Client) with this API. You can also build your own client.
+
+The [VirusTotal URL report](https://www.virustotal.com/gui/url/51ca9d4ab262c5822a947faa5c9e9adad664a9e6c7604125cc10a332af5da2b4) covers only this repository’s GitHub address. Scan source files, archives and executables separately.
+
 ```text
 StarCraft 1.05 (x86) <--> Native Bridge DLL & Event Collector <--> Python API (Stage5 / ReadyRuntime / AutomaticInformation) <--> Your Host App & AI Agent
 ```
@@ -107,6 +111,10 @@ Project-authored code is licensed under [GNU AGPL-3.0-only](LICENSE). Third-part
 
 **SC Singleplayer AI Bridge** 让外部 AI 游玩原版《星际争霸》1.05 单人任务。你提供宿主程序，连接游戏和模型。AI 通过游戏的选区、命令卡和目标选择进行操作，依据当前镜头、己方名单、允许获得的提醒和已学知识作判断。
 
+[SC Singleplayer AI Bridge Client](https://github.com/lingqi19850821/SC-Singleplayer-AI-Bridge-Client) 是项目作者自用的客户端。你也可以用这个 API 开发自己的客户端。
+
+[VirusTotal 网址检测报告](https://www.virustotal.com/gui/url/51ca9d4ab262c5822a947faa5c9e9adad664a9e6c7604125cc10a332af5da2b4) 仅针对本仓库的 GitHub 网址。源码、压缩包和可执行文件需单独扫描。
+
 ```text
 StarCraft 1.05 (x86) <--> 原生桥接 DLL 与事件采集器 <--> Python 接口 (Stage5 / ReadyRuntime / AutomaticInformation) <--> 你的宿主程序与 AI
 ```
@@ -199,6 +207,10 @@ from scapi.automatic_information import AutomaticInformation, DeliveryOutbox
 ## 繁體中文
 
 **SC Singleplayer AI Bridge** 讓外部 AI 遊玩原版《星海爭霸》1.05 單人任務。你提供主機端程式，連接遊戲和模型。AI 透過遊戲的選取範圍、指令卡和目標選取進行操作，依據目前畫面、己方名單、可取得的提醒與已學知識作判斷。
+
+[SC Singleplayer AI Bridge Client](https://github.com/lingqi19850821/SC-Singleplayer-AI-Bridge-Client) 是專案作者自用的用戶端。你也可以用這個 API 開發自己的用戶端。
+
+[VirusTotal 網址檢測報告](https://www.virustotal.com/gui/url/51ca9d4ab262c5822a947faa5c9e9adad664a9e6c7604125cc10a332af5da2b4) 僅針對本儲存庫的 GitHub 網址。原始碼、壓縮檔和執行檔需另行掃描。
 
 ```text
 StarCraft 1.05 (x86) <--> 原生橋接 DLL 與事件擷取器 <--> Python 介面 (Stage5 / ReadyRuntime / AutomaticInformation) <--> 你的宿主程式與 AI
