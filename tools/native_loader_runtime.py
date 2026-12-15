@@ -10,11 +10,14 @@ from ctypes import wintypes as W
 import os
 import subprocess
 import uuid
-from tools.native_episode_artifacts import approved_episode_loader
+from tools.native_episode_artifacts import CURRENT_LOADERS, approved_episode_loader
 
 
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED_LOADERS = (
+    *(loader for _, loader in CURRENT_LOADERS),
+    ROOT / 'build/stage5/stage5_loader_v64_selected_path.exe',
+    ROOT / 'build/stage5/stage5_loader_v64_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v63_selected_path.exe',
     ROOT / 'build/stage5/stage5_loader_v63_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v62_selected_path.exe',

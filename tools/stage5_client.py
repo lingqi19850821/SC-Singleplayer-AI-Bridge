@@ -4,6 +4,8 @@ from pathlib import Path
 import struct
 from tools.stage4_client import Client as BaseClient,State as BaseState,EXTRA_FIELDS as S4_EXTRA
 from tools.stage2_readprobe import ProbeError
+from tools.native_episode_artifacts import (TEMPLATE, LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,
+                                            LEGACY_V63_TEMPLATE, LEGACY_V63_NEXT_TEMPLATE)
 from tools.stage3_client import FIELDS as S3_FIELDS,RESULTS,dll_export_rva
 
 _HARVEST_HINT_OFFSET = 20 + 1700*20
@@ -16,8 +18,10 @@ class State(BaseState):
     _fields_=[(name,C.c_uint32) for name in EXTRA_FIELDS]
 
 ROOT=Path(__file__).resolve().parents[1]
-CANDIDATE=ROOT/'build/stage5/scapi_stage5_v63_selected_path.dll'
-PRIOR_CANDIDATES=(ROOT/'build/stage5/scapi_stage5_v62_selected_path.dll',
+CANDIDATE=TEMPLATE
+PRIOR_CANDIDATES=(LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,
+                  LEGACY_V63_TEMPLATE, LEGACY_V63_NEXT_TEMPLATE,
+                  ROOT/'build/stage5/scapi_stage5_v62_selected_path.dll',
                   ROOT/'build/stage5/scapi_stage5_v62_next_episode.dll',
                   ROOT/'build/stage5/scapi_stage5_v61_gas_depletion.dll',
                   ROOT/'build/stage5/scapi_stage5_v61_next_episode.dll',

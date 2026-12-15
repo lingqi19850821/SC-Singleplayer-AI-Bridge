@@ -2,11 +2,11 @@
 
 [English](#english) · [简体中文](#simplified-chinese) · [繁體中文](#traditional-chinese)
 
-> **Alpha for original StarCraft 1.05 x86.** This repository includes the Python API, native bridge source and build and cleanup tools. Supply a host application, any required graphical interface and an AI model. Interfaces and behavior may change.
+> **Beta for original StarCraft 1.05 x86.** This repository includes the Python API, native bridge source and build and cleanup tools. Supply a host application, any required graphical interface and an AI model. Interfaces and behavior may change.
 >
-> **Alpha 版，适用于原版 StarCraft 1.05 x86。** 仓库提供 Python API、原生桥接源码、构建和卸载工具。接入时请自备宿主程序、所需的图形界面和 AI 模型。接口和行为仍可能变动。
+> **Beta 版，适用于原版 StarCraft 1.05 x86。** 仓库提供 Python API、原生桥接源码、构建和卸载工具。接入时请自备宿主程序、所需的图形界面和 AI 模型。接口和行为仍可能变动。
 >
-> **Alpha 版，適用於原版 StarCraft 1.05 x86。** 儲存庫提供 Python API、原生橋接原始碼、建置與卸載工具。串接時請自備宿主程式、所需的圖形介面和 AI 模型。介面和行為仍可能變動。
+> **Beta 版，適用於原版 StarCraft 1.05 x86。** 儲存庫提供 Python API、原生橋接原始碼、建置與卸載工具。串接時請自備宿主程式、所需的圖形介面和 AI 模型。介面和行為仍可能變動。
 
 <a name="english"></a>
 
@@ -40,7 +40,7 @@ Use Windows, 64-bit Python 3.12 and a complete 32-bit x86 TinyCC installation wi
 
 Select `StarCraft.exe` from a local drive using an absolute path under 260 characters. Spaces and Chinese folder names are supported. The explicit path takes precedence over `SCAPI_GAME_EXE`. The fallback is `D:/Starcraft/starcraft.exe`. If you move the game, select the executable again. `inspect_game_install(...).version_matches` is advisory.
 
-**Build in the API folder you intend to keep.** The current source builds **v63 / ABI 27**. Earlier builds can carry the same label and lack the new fields or selection operations. Use the Python files, bridge, loaders and cleanup tools from one revision. Check the host against that revision. These pages describe the source in this checkout.
+**Build in the API folder you intend to keep.** The current source builds **v65 / ABI 27**. Some v63 builds share a label but lack newer fields or selection operations. Use the Python files, bridge, loaders and cleanup tools from one revision. Check the host against that revision. These pages describe the source in this checkout.
 
 Replace the placeholder with the full path to `tcc.exe` and run this command from the repository root.
 
@@ -52,15 +52,15 @@ The build produces two identical DLL images and a separate loader bound to each 
 
 ```text
 build/stage5/
-  scapi_stage5_v63_selected_path.dll
-  stage5_loader_v63_selected_path.exe
-  scapi_stage5_v63_next_episode.dll
-  stage5_loader_v63_next_episode.exe
+  scapi_stage5_v65_selected_path.dll
+  stage5_loader_v65_selected_path.exe
+  scapi_stage5_v65_next_episode.dll
+  stage5_loader_v65_next_episode.exe
 ```
 
 The build refuses to overwrite a target. For a separate build use `--output-dir`. Default host discovery expects `build/stage5/`. If the host uses `build_episode_candidate` for later missions, keep the x86 compiler available through its `compiler` argument or `SCAPI_TCC`.
 
-Use `--visible-phase-diagnostic` for the optional **v50 / ABI 28** diagnostic build. The verification in `tools/session_native_cleanup.py` covers **v63 / ABI 27** and recognized `v49` and `v51`–`v62` builds. The `v50` diagnostic build is outside its scope.
+Use `--visible-phase-diagnostic` for the optional **v50 / ABI 28** diagnostic build. The verification in `tools/session_native_cleanup.py` covers **v65 / ABI 27** and recognized `v49` and `v51`–`v64` builds. The `v50` diagnostic build is outside its scope.
 
 ### API entrypoints & documentation
 
@@ -133,7 +133,7 @@ StarCraft 1.05 (x86) <--> 原生桥接 DLL 与事件采集器 <--> Python 接口
 
 选择本地盘符下的 `StarCraft.exe`，绝对路径短于 260 个字符，可含空格和中文。显式路径优先于 `SCAPI_GAME_EXE`，两者均未指定时使用 `D:/Starcraft/starcraft.exe`。移动游戏后重新选择一次 EXE 即可。`inspect_game_install(...).version_matches` 仅作版本提示。
 
-**在最终使用的 API 目录中编译。** 当前源码构建 **v63 / ABI 27**。早期同名构建可能缺少新字段或选择操作。请使用同一修订的 Python 文件、原生桥、加载器与清理工具，并核对宿主是否适配。本文描述本仓库当前源码。
+**在最终使用的 API 目录中编译。** 当前源码构建 **v65 / ABI 27**。部分 v63 构建虽然同名，但可能缺少新字段或选择操作。请使用同一修订的 Python 文件、原生桥、加载器与清理工具，并核对宿主是否适配。本文描述本仓库当前源码。
 
 在仓库根目录执行以下命令，将占位符替换为 `tcc.exe` 的完整路径。
 
@@ -145,15 +145,15 @@ python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 
 ```text
 build/stage5/
-  scapi_stage5_v63_selected_path.dll
-  stage5_loader_v63_selected_path.exe
-  scapi_stage5_v63_next_episode.dll
-  stage5_loader_v63_next_episode.exe
+  scapi_stage5_v65_selected_path.dll
+  stage5_loader_v65_selected_path.exe
+  scapi_stage5_v65_next_episode.dll
+  stage5_loader_v65_next_episode.exe
 ```
 
 构建工具拒绝覆盖现有目标。另行构建可指定 `--output-dir`，宿主默认在 `build/stage5/` 查找。若宿主通过 `build_episode_candidate` 准备后续关卡，请保留 x86 编译器，通过 `compiler` 参数或 `SCAPI_TCC` 指定。
 
-使用 `--visible-phase-diagnostic` 可编译 **v50 / ABI 28** 诊断版。`tools/session_native_cleanup.py` 的还原核验支持 **v63 / ABI 27** 和已识别的 `v49`、`v51`–`v62` 版本。`v50` 诊断版不在核验范围内。
+使用 `--visible-phase-diagnostic` 可编译 **v50 / ABI 28** 诊断版。`tools/session_native_cleanup.py` 的还原核验支持 **v65 / ABI 27** 和已识别的 `v49`、`v51`–`v64` 版本。`v50` 诊断版不在核验范围内。
 
 ### API 入口与文档导航
 
@@ -226,7 +226,7 @@ StarCraft 1.05 (x86) <--> 原生橋接 DLL 與事件擷取器 <--> Python 介面
 
 選擇本機磁碟機上的 `StarCraft.exe`，絕對路徑須短於 260 個字元，可含空格和中文。明確指定的路徑優先於 `SCAPI_GAME_EXE`，兩者皆未指定時使用 `D:/Starcraft/starcraft.exe`。移動遊戲後再選一次 EXE 即可。`inspect_game_install(...).version_matches` 僅供版本提示。
 
-**在最終使用的 API 目錄中建置。** 目前原始碼建置 **v63 / ABI 27**。較早的同名版本可能缺少新欄位或選取操作。請使用同一修訂版的 Python 檔案、原生橋接、載入器和清理工具，並確認主機端程式相容。本文說明此儲存庫目前的原始碼。
+**在最終使用的 API 目錄中建置。** 目前原始碼建置 **v65 / ABI 27**。部分 v63 版本雖然同名，但可能缺少新欄位或選取操作。請使用同一修訂版的 Python 檔案、原生橋接、載入器和清理工具，並確認主機端程式相容。本文說明此儲存庫目前的原始碼。
 
 在儲存庫根目錄執行以下指令，將預留文字換成 `tcc.exe` 的完整路徑。
 
@@ -238,15 +238,15 @@ python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 
 ```text
 build/stage5/
-  scapi_stage5_v63_selected_path.dll
-  stage5_loader_v63_selected_path.exe
-  scapi_stage5_v63_next_episode.dll
-  stage5_loader_v63_next_episode.exe
+  scapi_stage5_v65_selected_path.dll
+  stage5_loader_v65_selected_path.exe
+  scapi_stage5_v65_next_episode.dll
+  stage5_loader_v65_next_episode.exe
 ```
 
 建置工具拒絕覆寫現有目標。如需另外建置可指定 `--output-dir`，主機端預設在 `build/stage5/` 尋找。若主機端使用 `build_episode_candidate` 準備後續關卡，請保留 x86 編譯器，透過 `compiler` 參數或 `SCAPI_TCC` 指定。
 
-使用 `--visible-phase-diagnostic` 可建置 **v50 / ABI 28** 診斷版。`tools/session_native_cleanup.py` 的還原驗證支援 **v63 / ABI 27** 和已識別的 `v49`、`v51`–`v62` 版本。`v50` 診斷版不在驗證範圍內。
+使用 `--visible-phase-diagnostic` 可建置 **v50 / ABI 28** 診斷版。`tools/session_native_cleanup.py` 的還原驗證支援 **v65 / ABI 27** 和已識別的 `v49`、`v51`–`v64` 版本。`v50` 診斷版不在驗證範圍內。
 
 ### API 入口與文件導覽
 

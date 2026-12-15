@@ -143,7 +143,7 @@ static int stage5_auto_builds(BYTE *u,ScapiPanelText *rows,BYTE **strings,DWORD 
                 if(!(visited[arg>>3]&(1u<<(arg&7)))) {
                     visited[arg>>3]|=(BYTE)(1u<<(arg&7));pending[tail++]=(WORD)arg;
                 }
-            } else if(action==0x47ad80u || action==0x47adc0u) {
+            } else if(action==0x47ad80u || action==0x47adc0u || action==0x47ae20u) {
                 if(arg>=228)return 0;
                 if(kinds[arg] || !U8(0x4fefe4+228*owner+arg))continue;
                 kinds[arg]=1;label=stage5_auto_label(id,1);if(!label)return 0;
@@ -153,7 +153,7 @@ static int stage5_auto_builds(BYTE *u,ScapiPanelText *rows,BYTE **strings,DWORD 
                 if(!stage5_auto_add(rows,strings,count,row,label))return 0;
             } else if(arg<228 && (U32(0x6b0358+4*arg)&1u)) {
                 /* A building-producing callback outside the supported native
-                   placement pair is an unsupported graph, not an empty list. */
+                   placement handlers is an unsupported graph, not an empty list. */
                 label=stage5_auto_label(id,1);
                 if(label && label[-1]==1)return 0;
             }

@@ -343,7 +343,13 @@ static DWORD stage5_press(ScapiButton *button) {
             if(selected==primary)primary_seen=1;
             ++n;
         }
-        if(!n || !primary_seen)return SC_QUEUE_UNCONFIRMED;
+        /* 1.05 updates the GUI list first. 4AA400 marks the HUD dirty;
+           4AA460 replaces the primary on the later UI pass. Only the
+           original mother may lag a verified, nonempty brood. The normal
+           card sampler withholds the old card until the HUD catches up. */
+        if(!n)return SC_QUEUE_UNCONFIRMED;
+        if(!primary_seen && (primary!=actor || U8(0x68d2fc)!=1))
+            return SC_QUEUE_UNCONFIRMED;
         SCAPI_State.command_phase=0;
         /* The frame-loop's mandatory post-action sample publishes the fresh
            generation/count and invalidates the old Hatchery/card tickets. */

@@ -1,6 +1,6 @@
 # Python Interface Reference
 
-This reference covers the **v63 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
+This reference covers the **v65 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
 
 | Caller | Entry point and scope |
 | --- | --- |
@@ -704,7 +704,7 @@ Normalize a path for a case-insensitive identity comparison.
 inspect_game_install(executable: str | os.PathLike[str] | None=None) -> GameInstall
 ```
 
-Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v63 loader also supports a selected path.
+Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v65 loader also supports a selected path.
 
 ### GameInstall
 
@@ -1923,6 +1923,8 @@ Larva locations are omitted while their entities/names remain present.
 With native gathering support, own gathering rows mark the resource site or null.
 On the matching bridge, `constructing` SCVs use the construction site with paired `construction_target` and `builder` tokens. `repairing` is present only while repairing. The own roster excludes Interceptors. Visible brood counts, launched fighter groups, Scarab positions and spell areas belong to the current viewport. See [observation fields](API.md#campaign-observations).
 Eligible receiving bases carry `gatherers` and the roster carries `unassigned_gatherers`, both keyed by `mineral` and `gas`.
+
+A receiving base may also report `harvest_zones` in `own_units`. Its optional `mineral` and `gas` fields are lists of polygons. Each polygon is an ordered list of world-pixel `[x,y]` vertices, closed by joining the last vertex to the first. Mineral areas connect the base to a group of touching mineral footprints. Gas strips connect it to individual gas buildings. These estimates use the latest observed resource geometry, confirmed return destinations and worker size. Missing areas are unknown. They are informational only. You decide where to build, including inside an area. This optional projection joins a successful `resource_sites` read from the same map and episode with the current owned roster. A mineral polygon encloses the base center and the corners of the connected footprints. A gas polygon covers the segment to one owned gas building. Both expand along each axis by the largest observed worker extent for that route. Coordinates describe estimated boundaries. The API does not publish worker tracks or impose any placement checks through this field.
 `bounds_px` is the inclusive left, top, right and bottom extent in pixels, or null. The field is also present on every visible unit and building, including foreign units.
 
 ```python
@@ -2615,7 +2617,7 @@ Package marker for trusted host, maintenance and diagnostic utilities. Gameplay 
 
 [Source](../tools/build_native.py)
 
-Offline native build utilities for the host. The default bridge uses v63 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
+Offline native build utilities for the host. The default bridge uses v65 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
 
 ```python
 wide_path_literal(path)
@@ -3006,7 +3008,7 @@ read(self, address, size)
 
 [Source](../tools/stage3_client.py)
 
-Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v63 / ABI 27.
+Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v65 / ABI 27.
 
 ```python
 resolve_target(target=None)
@@ -3054,7 +3056,7 @@ request(self, op, x=0, y=0, epoch=None, selection=None, timeout=5.0, *, x2=0, y2
 
 [Source](../tools/stage4_client.py)
 
-Intermediate transport for attention settings and the single event acknowledger. The v63 client inherits these methods.
+Intermediate transport for attention settings and the single event acknowledger. The v65 client inherits these methods.
 
 ### State
 
@@ -3082,7 +3084,7 @@ Explicit development value; this does not choose a production policy.
 
 [Source](../tools/stage4_event_collector.py)
 
-Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v63 / ABI 27. Only the designated acknowledger may advance the native cursor.
+Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v65 / ABI 27. Only the designated acknowledger may advance the native cursor.
 
 ```python
 record_hash(data)
@@ -3297,7 +3299,7 @@ the whole run.
 
 [Source](../tools/stage5_client.py)
 
-Default transport for v63 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
+Default transport for v65 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
 
 ### State
 

@@ -14,6 +14,8 @@ static BYTE *fixture_address(DWORD);
 static BYTE arena[0x300000],sprites[32][48],root[80],node[80],record[24],labels[40];
 static void *hits[33];
 static int applied,filtered,released,button_calls,ignore_apply;
+enum { IMMEDIATE, DEFERRED, NO_REFRESH, WRONG_PRIMARY, MIXED_BROOD, MIXED_TYPE, EMPTY, UNCHANGED };
+static int button_mode,morph_calls;
 static int FAST mask_pixel(int x,int y) { return 0; }
 static void *FAST hit_test(int x,int y) {
     DWORD i;
@@ -55,7 +57,21 @@ static void FAST button(unsigned arg,unsigned queued) {
     ++button_calls;
     for(i=0;i<scene_count && n<12;++i)if(TYPE(UNIT(i))==35 && PARENT(UNIT(i))==PRIMARY &&
         !(sprites[i][14]&0x20))list[n++]=UNIT(i);
-    if(n)select_list(n,list,1,1);
+    if(!n || button_mode==UNCHANGED)return;
+    if(button_mode==IMMEDIATE) { select_list(n,list,1,1);return; }
+    /* As in 1.05: the selection changes now. The HUD primary changes on
+       the UI pass, after the bridge has sampled the new selection. */
+    for(i=0;i<12;++i)GUI[i]=i<n?list[i]:NULL;
+    U8(0x68d2fc)=button_mode!=NO_REFRESH;
+    U8(0x68c9dc)=1;
+    if(button_mode==WRONG_PRIMARY)PRIMARY=UNIT(1);
+    if(button_mode==MIXED_BROOD)GUI[1]=UNIT(5);
+    if(button_mode==MIXED_TYPE)GUI[1]=UNIT(2);
+    if(button_mode==EMPTY)memset(GUI,0,12*sizeof(*GUI));
+}
+static void FAST morph(unsigned arg,unsigned queued) {
+    ++morph_calls;
+    U32(0x650ce0)+=3;
 }
 static void FAST sync_selected(unsigned n,void **list) {}
 static unsigned FAST encode(void *u) { return 1; }
@@ -69,6 +85,7 @@ static BYTE *fixture_address(DWORD a) {
         case 0x4c1ad0:return (BYTE*)filter;
         case 0x49d8d0:return (BYTE*)select_list;
         case 0x47a770:return (BYTE*)button;
+        case 0x47adf0:return (BYTE*)morph;
         case 0x470420:return (BYTE*)sync_selected;
         case 0x424b80:return (BYTE*)encode;
         case 0x4740f0:return (BYTE*)queue_bytes;
@@ -111,6 +128,52 @@ static int card(DWORD handler) {
     stage5_sample();
     return request(SC_COMMAND_CARD,0,0)==SC_OK && SCAPI_State.command_count==1 &&
         stage5_buttons[0].enabled && stage5_buttons[0].handler==handler;
+}
+static int check_button_refresh(void) {
+    DWORD selection,command,i,result;
+    static const int modes[]={NO_REFRESH,WRONG_PRIMARY,MIXED_BROOD,MIXED_TYPE,EMPTY,UNCHANGED};
+    real_tick=GetTickCount;
+    U8(0x63c548)=previous_active=1;
+    U32(0x63c568)=previous_pointer=1;
+    U16(0x4fef3c)=20;U16(0x4fef3e)=12;
+    button_mode=DEFERRED;
+    CHECK(request(SC_SELECT_POINT,8,12)==SC_OK && PRIMARY==UNIT(0));
+    sample();
+    /* Sampling resets the view cache used by the synthetic engine. */
+    scene_count=6;
+    CHECK(card(0x47a770));
+    selection=SCAPI_State.selection_generation;
+    command=SCAPI_State.expected_command_generation=SCAPI_State.command_generation;
+    SCAPI_State.command_slot=1;
+    result=request(SC_COMMAND_BUTTON,0,0);
+    printf("Select Larva result=%lu (ok=%d, queue_unconfirmed=%d), calls=%d, pending=%u, primary_is_mother=%d\n",
+           (unsigned long)result,SC_OK,SC_QUEUE_UNCONFIRMED,button_calls,(unsigned)U8(0x68d2fc),PRIMARY==UNIT(0));
+    CHECK(result==SC_OK && button_calls==2);
+    CHECK(PRIMARY==UNIT(0) && GUI[0]==UNIT(3) && GUI[1]==UNIT(4) && !GUI[2]);
+    sample();
+    scene_count=6;
+    CHECK(SCAPI_State.selection_count==2 && SCAPI_State.selection_generation!=selection);
+    CHECK(!SCAPI_State.command_count && SCAPI_State.command_generation!=command);
+    CHECK(run_request()==SC_STALE_SELECTION);
+    CHECK(request(SC_COMMAND_BUTTON,0,0)==SC_STALE_COMMAND);
+    U8(0x68c9dc)=0;
+    CHECK(!card(0x47a770) && !SCAPI_State.command_count);
+    PRIMARY=GUI[0];U8(0x68d2fc)=0;
+    CHECK(card(0x47adf0));
+    SCAPI_State.expected_command_generation=SCAPI_State.command_generation;
+    CHECK(request(SC_COMMAND_BUTTON,0,0)==SC_OK && morph_calls==1 && button_calls==2);
+    for(i=0;i<sizeof(modes)/sizeof(modes[0]);++i) {
+        button_mode=modes[i];
+        U8(0x68d2fc)=U8(0x68c9dc)=0;
+        CHECK(request(SC_SELECT_POINT,8,12)==SC_OK && PRIMARY==UNIT(0));
+        CHECK(card(0x47a770));
+        SCAPI_State.expected_command_generation=SCAPI_State.command_generation;
+        CHECK(request(SC_COMMAND_BUTTON,0,0)==
+              (button_mode==UNCHANGED?SC_NOT_APPLIED:SC_QUEUE_UNCONFIRMED));
+        CHECK(button_calls==(int)i+3 && morph_calls==1);
+    }
+    puts("PASS: deferred two-larva selection, expired tickets, fresh morph once, invalid selections rejected");
+    return 0;
 }
 int main(void) {
     DWORD i,before;
@@ -192,6 +255,9 @@ int main(void) {
     for(i=0;i<12;++i)CHECK(TYPE(GUI[i])==35 && GUI[i]!=UNIT(7) && GUI[i]!=UNIT(8));
     PARENT(two)=a+3;
     CHECK(brood(1)==0xffffffffu);
+    PARENT(one)=PARENT(two)=a;
+    scene_count=6;
+    CHECK(check_button_refresh()==0);
     puts("PASS: real request dispatcher, counts, button, group, single, HUD and safety gates (synthetic engine)");
     return 0;
 }

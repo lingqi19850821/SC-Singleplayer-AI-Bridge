@@ -12,6 +12,7 @@ from .actions import SelectionTicket,action_result as _action_result
 from .stage4 import Stage4,LARVA_TYPE,_needs_learning
 from .unit_bounds import UnitBounds
 from .harvesting import WORKERS, HarvestChanged, read_assignments, attach_own_assignments
+from .harvest_zones import attach_zones
 from .larva import BroodChanged, attach_broods, read_broods, select_larva
 from .panel_card import (PanelText,TextBudgetRequired,BASIC_ACTIONS,
                          read_button_cost,read_button_disabled_text)
@@ -72,7 +73,7 @@ SKILL_CALLBACKS={0x47a9f0,0x47acf0,0x47aff0,0x47b000,0x47b0a0,0x47b0b0}
 # Native build placement callbacks (stage5_auto_panel.h build domain). Their
 # presence on the live card is the open build submenu; the 4A17F0 opener alone
 # is an ordinary worker command and never a build-site preview.
-BUILD_PLACEMENT_HANDLERS=frozenset((0x47ad80,0x47adc0))
+BUILD_PLACEMENT_HANDLERS=frozenset((0x47ad80,0x47adc0,0x47ae20))
 # Own-overview native flags. These stay private: public rows never expose them.
 S5_OWN_BUILDING=1
 S5_OWN_POSITION=2
@@ -445,6 +446,13 @@ class Stage5(Stage4):
         self._last_own_epoch=s['epoch']
         self._last_own_tick=s['executed_tick']
         self._last_own_harvest_revision=revision
+        # Only the outgoing roster carries the estimated areas. Do not copy
+        # them into selected members, command tickets or placement checks.
+        if assignments and getattr(self, '_harvest_sites', None):
+            projected = {identity: dict(row) if 'gatherers' in row else row
+                         for identity, row in by_identity.items()}
+            attach_zones(self, s, assignments, projected)
+            rows = list(projected.values())
         result={'status':'observed','observed_tick_ms':s['executed_tick'],'units':rows}
         if unassigned is not None:result['unassigned_gatherers']=unassigned
         self.last_own_unit_eligibility=eligibility

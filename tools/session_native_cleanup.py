@@ -1,4 +1,4 @@
-"""Owned-session v63 withdrawal, plus an independent read-only verifier.
+"""Owned-session Stage5 withdrawal, plus an independent read-only verifier.
 
 Prior fixed and per-episode candidates remain recognized for cleanup and verification.
 
@@ -17,13 +17,19 @@ import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import struct
-from tools.native_episode_artifacts import approved_episode_candidate
+from tools.native_episode_artifacts import (TEMPLATE, NEXT_TEMPLATE, LEGACY_V64_TEMPLATE,
+                                            LEGACY_V64_NEXT_TEMPLATE, LEGACY_V63_TEMPLATE,
+                                            LEGACY_V63_NEXT_TEMPLATE, approved_episode_candidate)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GAME = 'D:/Starcraft/starcraft.exe'
 GAME = DEFAULT_GAME
-CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v63_selected_path.dll').resolve()).replace('\\', '/')
-NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v63_next_episode.dll').resolve()).replace('\\', '/')
+CANDIDATE = TEMPLATE.resolve().as_posix()
+NEXT_CANDIDATE = NEXT_TEMPLATE.resolve().as_posix()
+PRIOR_V64_CANDIDATE = LEGACY_V64_TEMPLATE.resolve().as_posix()
+PRIOR_V64_NEXT_CANDIDATE = LEGACY_V64_NEXT_TEMPLATE.resolve().as_posix()
+PRIOR_V63_CANDIDATE = LEGACY_V63_TEMPLATE.resolve().as_posix()
+PRIOR_V63_NEXT_CANDIDATE = LEGACY_V63_NEXT_TEMPLATE.resolve().as_posix()
 PRIOR_V62_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v62_selected_path.dll').resolve()).replace('\\', '/')
 PRIOR_V62_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v62_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V61_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v61_gas_depletion.dll').resolve()).replace('\\', '/')
@@ -50,7 +56,9 @@ PRIOR_V51_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_perception_fixe
 PRIOR_V51_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V49_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll').resolve()).replace('\\', '/')
 PRIOR_V49_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll').resolve()).replace('\\', '/')
-PRIOR_CANDIDATES = (PRIOR_V62_CANDIDATE, PRIOR_V62_NEXT_CANDIDATE,
+PRIOR_CANDIDATES = (PRIOR_V64_CANDIDATE, PRIOR_V64_NEXT_CANDIDATE,
+                    PRIOR_V63_CANDIDATE, PRIOR_V63_NEXT_CANDIDATE,
+                    PRIOR_V62_CANDIDATE, PRIOR_V62_NEXT_CANDIDATE,
                     PRIOR_V61_CANDIDATE, PRIOR_V61_NEXT_CANDIDATE,
                     PRIOR_V60_CANDIDATE, PRIOR_V60_NEXT_CANDIDATE,
                     PRIOR_V59_CANDIDATE, PRIOR_V59_NEXT_CANDIDATE,

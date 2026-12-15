@@ -1,5 +1,6 @@
 """Current player-vision resource sites and a private screen-qualified absence mask."""
 import struct
+from .harvest_zones import observed_sites
 
 CAPACITY=1700
 ROW=struct.Struct('<Iii13IiiiI')
@@ -17,6 +18,7 @@ def _changed():
 def resource_sites(api,*,unit_budget,include_selected_amount=False):
     # Never let a failed/partial census leave permission to retire old sites.
     api._resource_visibility=None
+    api._harvest_sites=None
     if type(unit_budget) is not int or unit_budget<1:
         raise ValueError('positive unit_budget required')
     if type(include_selected_amount) is not bool:
@@ -109,5 +111,6 @@ def resource_sites(api,*,unit_budget,include_selected_amount=False):
                               'census_serial':state['serial'],'complete':True,'bits':bits,
                               'scope':'current_operable_viewport',
                               'camera':{'x':camera_x,'y':camera_y,'width':vw,'height':vh}}
+    api._harvest_sites=observed_sites(api,state,sites)
     return {'status':'observed','observed_tick_ms':state['executed_tick'],
             'scope':'current_player_vision','sites':sites}

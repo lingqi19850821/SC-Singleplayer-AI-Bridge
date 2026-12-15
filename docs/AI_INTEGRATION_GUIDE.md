@@ -70,18 +70,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Inspect the build error before proceeding' }
 
 The default build creates:
 
-- `build/stage5/scapi_stage5_v63_selected_path.dll`
-- the byte-identical `build/stage5/scapi_stage5_v63_next_episode.dll`
-- `build/stage5/stage5_loader_v63_selected_path.exe`
-- `build/stage5/stage5_loader_v63_next_episode.exe`
+- `build/stage5/scapi_stage5_v65_selected_path.dll`
+- the byte-identical `build/stage5/scapi_stage5_v65_next_episode.dll`
+- `build/stage5/stage5_loader_v65_selected_path.exe`
+- `build/stage5/stage5_loader_v65_next_episode.exe`
 
 For loads, restarts and mission changes, the default build also checks the paths of future episode files. If the usual names would reach 260 UTF-16 code units, the episode builder uses shorter names with the same unique identity. Use the paths returned by the builder. If you see an episode path warning, the fixed pair can still build, but a new episode would fail. Rebuild in a shorter final API directory before playing.
 
 [The builder](../tools/build_native.py) checks PE32/x86 output, refuses existing targets or a competing lock and verifies the exact DLL path embedded in each loader. A successful import and build leave the game untouched. Preserve existing files and identify the lock owner before retrying. For a clean build, use a fresh checkout at its intended location. `--output-dir` can isolate a build but does not reconfigure the default client, approved loader paths or cleanup inventory. Moving the output files breaks the path pairing.
 
-Use **v63 / ABI 27**. The two pairs share a 676-byte `ScapiState` and a 68-byte `ScapiOwnUnit`. Older revisions can have identical names and sizes. Build from the same source as the Python package, event decoder and cleanup verifier. This revision includes worker records for construction and repair, extra panel text roles, optional larva and area tables, and a visible-death capture site. An older decoder may reject new records. An older image can omit observations.
+Use **v65 / ABI 27**. The two pairs share a 676-byte `ScapiState` and a 68-byte `ScapiOwnUnit`. Older v63 builds can share filenames and these same structure sizes despite differences in supported features. Build from the same source as the Python package, event decoder and cleanup verifier. This revision includes worker records for construction and repair, extra panel text roles, optional larva and area tables, and a visible-death capture site. An older decoder may reject new records. An older image can omit observations.
 
-`--visible-phase-diagnostic` builds the optional **v50 / ABI 28** diagnostic transport. Keep it outside this gameplay and withdrawal procedure. The [cleanup helper](../tools/session_native_cleanup.py) recognizes v63 and earlier v49 and v51–v62 candidates for restoration checks.
+`--visible-phase-diagnostic` builds the optional **v50 / ABI 28** diagnostic transport. Keep it outside this gameplay and withdrawal procedure. The [cleanup helper](../tools/session_native_cleanup.py) recognizes v65 and earlier v49 and v51–v64 candidates for restoration checks.
 
 The next step requires a trusted host. Constructing `Stage5(pid, ...)` connects to an installed bridge, opens stores and starts background work, including a game-exit cursor reset waiter. Keep it out of import and build checks.
 
@@ -99,7 +99,7 @@ Implement these responsibilities in the host or verify that the existing host pr
 | Responsibility | Repository primitive | Host work still required |
 | --- | --- | --- |
 | Prepare native execution | [`prepare_loader_runtime`](../tools/native_loader_runtime.py) | Verify game identity/layout and installation state; preserve pre-install originals; launch and own the actual loader process. |
-| Capture events | [`StreamReader`, collector `main`](../tools/stage4_event_collector.py), [`Journal`](../tools/stage4_event_journal.py) | Match the v63 client. Manage collector startup, handshake and exit, and persist before native ACK. |
+| Capture events | [`StreamReader`, collector `main`](../tools/stage4_event_collector.py), [`Journal`](../tools/stage4_event_journal.py) | Match the v65 client. Manage collector startup, handshake and exit, and persist before native ACK. |
 | Public API | [`Stage5`](../scapi/stage5.py) | Choose stores, preserve identity and serialize access on its owning worker. |
 | Request boundary | [`ReadyRuntime`](../scapi/player_runtime.py) | Supply bound API/events/lifecycle, log, profile and run; implement model/tool transport. |
 | Automatic information | [`AutomaticInformation`, `DeliveryOutbox`](../scapi/automatic_information.py) | Schedule sampling and implement durable publisher, transport receipts and delivery effects. |
@@ -121,7 +121,7 @@ The game-exit cursor waiter uses `SPI_SETCURSORS` to reset the system pointer sc
 
 ### 4.2 Establish capture and session ownership
 
-For v63 / ABI 27, explicitly give the collector the same client class used for actions. Its standalone entry defaults to Stage4. [`tools.stage5_client.Client`](../tools/stage5_client.py) defaults to the first `selected_path` DLL. For a fixed next-episode or uniquely built candidate, bind the exact approved DLL path in each worker. Here `verified_dll` is the path used at installation, and `SCAPI_GAME_EXE` is already set to the selected game.
+For v65 / ABI 27, explicitly give the collector the same client class used for actions. Its standalone entry defaults to Stage4. [`tools.stage5_client.Client`](../tools/stage5_client.py) defaults to the first `selected_path` DLL. For a fixed next-episode or uniquely built candidate, bind the exact approved DLL path in each worker. Here `verified_dll` is the path used at installation, and `SCAPI_GAME_EXE` is already set to the selected game.
 
 ```python
 from pathlib import Path
@@ -332,6 +332,8 @@ With a matching `SCAPI_HarvestV1` export, an own worker approaching, waiting at,
 
 In the automatic roster, `units[entity_token].gatherers` gives separate `mineral` and `gas` counts on eligible receiving bases. Each worker counts once at its most recently observed return target for this job. Waiting workers remain included. `unassigned_gatherers` counts workers without a confirmed valid receiver. Selecting a worker alone keeps its assignment. A changed job, lost worker or invalid receiver calls for a fresh count. Never assign the nearest base by inference. A bridge without the worker table omits these fields and retains its previous coordinate behavior.
 
+A receiving base may also report `harvest_zones` in `own_units`. Its optional `mineral` and `gas` fields are lists of polygons. Each polygon is an ordered list of world-pixel `[x,y]` vertices, closed by joining the last vertex to the first. Mineral areas connect the base to a group of touching mineral footprints. Gas strips connect it to individual gas buildings. These estimates use the latest observed resource geometry, confirmed return destinations and worker size. Missing areas are unknown. They are informational only. You decide where to build, including inside an area. For direct reads, obtain a successful `resource_sites` census before `own_units`. The automatic feed already does this. Apply removals and changes in the usual roster patch order. Keep the areas separate from placement validity.
+
 During active SCV construction, `constructing:true` and `position_basis:"construction_site"` place the marker at the building. In the own roster the SCV's `construction_target` is the building's entity token, and the building's `builder` points back to the SCV. Neither gathering nor construction markers expose a worker's `tile_position`. Ordinary point and box selection still test the body. During an active repair, each SCV reports its own `repairing:true`. On a fresh update, clear a removed flag without inferring the reason, target health or completion. Gathering, construction and repair do not accrue `stationary_s`.
 
 Eligible own-unit rows can carry a derived coarse `stationary_s` of `15`, `30`, `60`, `120`, `180`, `300` or `600` seconds. The API accumulates time from fresh, unpaused own observations, excludes gaps, and clears the bucket on movement or disappearance.
@@ -346,6 +348,8 @@ Enabled `command_card` buttons can carry positive `cost` fields (`minerals`, `ga
 - **Temporary cards.** `temporary_card:true` can describe an incomplete building, disabled or unpowered panel, lifted building, burrowed unit or temporary Cancel-only card. Use the actual live controls while displayed. Do not replace ordinary learned options with them. Revisit the powered, completed or otherwise normal panel for a fresh dwell. A stable group of 2–12 own units of one type can teach shared command labels after at least two seconds. Mixed types, temporary members, targeting and build submenus do not qualify.
 - **Eggs and buildings.** Learn Larva and ordinary Egg separately. Cancel is the normal Egg card. A live own Egg can show `panel.hatching_target` and `panel.work_progress.percent`. Read the current egg instead of carrying this target across morphs. Construction and upgrade artwork, including `finishing`, needs independent completion or cancellation evidence.
 - **Persistent facts.** Category 5 `production_options` and category 4 `research_options` stay distinct. With an `official_standard` shared store, `learned_capabilities` can carry `current_mission` or `prior_mission` status and sparse `unavailable_in_current_mission` markers. Current facts take precedence. Always check the enabled button and current ticket before acting.
+
+The v65 bridge recognizes both Zerg Drone mutation menus as construction menus. During a build submenu or placement, `build_sites` can report candidate locations after the normal selection observation interval. Mission permissions, current button availability, and terrain legality are separate checks. A missing or unsupported list gives no information about legal locations. Use the current `feedback.placement_grid` to check a pending placement.
 
 Legally observed building dimensions and optional Addon geometry appear as `footprint` in unit capabilities and the static knowledge reference. The footprint includes pixel and tile dimensions and the corresponding 16-pixel terrain grid size when those dimensions are known. An explicitly configured `official_standard` shared store can reuse the static geometry across missions. Current placement comes from a fresh `build_sites`, `placement_preview` or `placement_grid`.
 
@@ -473,7 +477,7 @@ Save, restart or enter the next mission only when the user's requested gameplay 
 
 Prepare the shutdown sequence before enabling gameplay.
 
-For the current v63 / ABI 27 binding:
+For the current v65 / ABI 27 binding:
 
 1. Freeze new actions and scheduled reads. Resolve or inspect outstanding requests without replay. Disarm the verified binding, preserve any uncertainty and keep the player blocked. `finish` requests a stop. It cannot establish cleanup success.
 2. Stop the owned collector through its normal stop mechanism and await actual exit. Require matching identity/generation, successful capture stop, final durable drain, a closed journal and successful cleanup.

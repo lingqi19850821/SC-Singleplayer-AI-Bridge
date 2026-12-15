@@ -2,9 +2,11 @@
 import argparse
 from contextlib import redirect_stderr
 import io
+import json
 from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -37,13 +39,42 @@ class EpisodePaths(unittest.TestCase):
                 self.assertTrue(dll.name.startswith('scapi_'))
                 self.assertIn(self.token, dll.name)
                 self.assertNotEqual(dll.name, episode._paths('f' * 32)[1].name)
-                original = episode._version_paths('v63', self.token)
+                original = episode._version_paths('v65', self.token)
                 self.assertEqual((folder, dll, loader) == original, size <= 141)
                 for expected in ((folder, dll, loader), original):
                     self.assertEqual(episode._episode_layout(expected[1])[:3], expected)
                 self.assertIn((*original, episode.TEMPLATE), episode._episode_paths(self.token))
                 with self.assertRaises(ValueError):
                     episode._episode_layout(dll.with_name('scapi_other.dll'))
+
+    def test_short_legacy_episode_still_requires_its_exact_template(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            current, prior, legacy = base / 'v65.dll', base / 'v64.dll', base / 'v63.dll'
+            current.write_bytes(b'current')
+            prior.write_bytes(b'prior')
+            legacy.write_bytes(b'legacy')
+            # Force the short-name layout without relying on the OS temp path.
+            with patch.object(episode, 'EPISODE_ROOT', base), \
+                    patch.object(episode, 'TEMPLATE', current), \
+                    patch.object(episode, 'LEGACY_V64_TEMPLATE', prior), \
+                    patch.object(episode, 'LEGACY_V63_TEMPLATE', legacy), \
+                    patch.object(episode, 'fits_win32_path', side_effect=lambda p: '_episode_' not in p.name):
+                directory, dll, loader = episode._paths(self.token)
+                directory.mkdir()
+                self.assertEqual(dll.name, 'scapi_' + self.token + '.dll')
+                loader.write_bytes((str(PureWindowsPath(dll)) + '\0').encode('utf-16le'))
+                descriptor = {'schema': episode.SCHEMA, 'identity': self.token, 'candidate': str(dll),
+                              'loader': str(loader), 'loader_source': str(episode.SOURCE)}
+                for template in (legacy, prior, current):
+                    descriptor['source_candidate'] = str(template)
+                    (directory / 'artifact.json').write_text(json.dumps(descriptor), encoding='utf-8')
+                    dll.write_bytes(template.read_bytes())
+                    self.assertTrue(episode.approved_episode_candidate(dll))
+                    self.assertEqual(episode.approved_episode_loader(loader), loader)
+                    dll.write_bytes(current.read_bytes() if template == legacy else legacy.read_bytes())
+                    self.assertFalse(episode.approved_episode_candidate(dll))
+                    self.assertIsNone(episode.approved_episode_loader(loader))
 
     def test_count_utf16_not_code_points(self):
         path = PureWindowsPath('C:/') / ('a' * 254 + '\U0001f339')

@@ -2,11 +2,11 @@
 
 [English](#english) · [简体中文](#simplified-chinese) · [繁體中文](#traditional-chinese)
 
-> **Alpha for original StarCraft 1.05 x86.** Use an absolute local drive path to `StarCraft.exe` under 260 characters. Spaces and Chinese folder names are supported. MOD compatibility is unverified.
+> **Beta for original StarCraft 1.05 x86.** Use an absolute local drive path to `StarCraft.exe` under 260 characters. Spaces and Chinese folder names are supported. MOD compatibility is unverified.
 >
-> **Alpha 版，适用于原版 StarCraft 1.05 x86。** 请选择长度小于 260 个字符、带本地盘符的 `StarCraft.exe` 绝对路径。支持空格和中文目录。MOD 兼容性未经验证。
+> **Beta 版，适用于原版 StarCraft 1.05 x86。** 请选择长度小于 260 个字符、带本地盘符的 `StarCraft.exe` 绝对路径。支持空格和中文目录。MOD 兼容性未经验证。
 >
-> **Alpha 版，適用於原版 StarCraft 1.05 x86。** 請選取長度小於 260 個字元、含本機磁碟機代號的 `StarCraft.exe` 絕對路徑。支援空格和中文目錄。MOD 相容性未經驗證。
+> **Beta 版，適用於原版 StarCraft 1.05 x86。** 請選取長度小於 260 個字元、含本機磁碟機代號的 `StarCraft.exe` 絕對路徑。支援空格和中文目錄。MOD 相容性未經驗證。
 
 Documentation: [README](../README.md) · [API integration](API.md) · [AI integration guide](AI_INTEGRATION_GUIDE.md) · [API reference](API_REFERENCE.md) · [Third-party notices](../NOTICE.md)
 
@@ -99,10 +99,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. Native Bridge Safety, Lifecycle & Verified Unload
 
 - **Game path.** Select the original 1.05 x86 `StarCraft.exe` again after moving it. An explicit path takes precedence over `SCAPI_GAME_EXE`, then `D:/Starcraft/starcraft.exe`. `scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` is true. `inspect_game_install(...).version_matches` is advisory.
-- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
-- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v63 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
+- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v65 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
+- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v65 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
 - **Menus and exit.** `Lifecycle` checks ownership and pending actions, with a 334 ms menu interval and a 300-second save cooldown. Respect a player pause. If the cursor watcher starts, it attempts one Windows `SPI_SETCURSORS` reset when the game process exits.
-- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v63 and previous v49 and v51–v62 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
+- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v65 and previous v49 and v51–v64 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
 - **License.** Project code is AGPL-3.0-only. See [NOTICE.md](../NOTICE.md).
 
 ---
@@ -196,10 +196,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生桥接安全、生命周期与无损卸载还原
 
 - **游戏路径。** 移动游戏后，重新选择原版 1.05 x86 的 `StarCraft.exe`。优先使用显式路径，其次为 `SCAPI_GAME_EXE`，最后回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 为真。`inspect_game_install(...).version_matches` 只作提示。
-- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。部分旧构建同为 **v63 / ABI 27**，却可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v63 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
+- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v65 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v65 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
 - **菜单与退出。** `Lifecycle` 核对会话归属和待处理动作，菜单操作间隔 334 毫秒，存档冷却 300 秒。须尊重玩家暂停。若光标监视器启动成功，游戏进程退出时会尝试一次 Windows `SPI_SETCURSORS` 重置。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v63 以及早期的 v49、v51–v62 候选。v50 / ABI 28 诊断版不在验证范围内。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v65 以及早期的 v49、v51–v64 候选。v50 / ABI 28 诊断版不在验证范围内。
 - **许可。** 项目代码采用 AGPL-3.0-only。详见 [NOTICE.md](../NOTICE.md)。
 
 ---
@@ -293,8 +293,8 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生橋接安全、生命週期與無損卸載還原
 
 - **遊戲路徑。** 移動遊戲後，重新選取原版 1.05 x86 的 `StarCraft.exe`。優先使用明確指定的路徑，其次為 `SCAPI_GAME_EXE`，最後回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 為真。`inspect_game_install(...).version_matches` 僅作提示。
-- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。部分舊建置同為 **v63 / ABI 27**，卻可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v63 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
+- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v65 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v65 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
 - **選單與退出。** `Lifecycle` 核對工作階段歸屬和待處理動作，選單操作間隔 334 毫秒，存檔冷卻 300 秒。須尊重玩家暫停。若游標監視器啟動成功，遊戲程序結束時會嘗試一次 Windows `SPI_SETCURSORS` 重設。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v63 及早期的 v49、v51–v62 候選。v50 / ABI 28 診斷版不在驗證範圍內。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v65 及早期的 v49、v51–v64 候選。v50 / ABI 28 診斷版不在驗證範圍內。
 - **授權。** 專案程式碼採用 AGPL-3.0-only。詳見 [NOTICE.md](../NOTICE.md)。

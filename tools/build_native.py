@@ -11,20 +11,22 @@ import subprocess
 import sys
 
 if __package__:
-    from .native_episode_artifacts import check_episode_paths, fits_win32_path
+    from . import native_episode_artifacts as artifacts
 else:
     # A direct 'python -I tools/build_native.py' omits the script directory.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
-        from native_episode_artifacts import check_episode_paths, fits_win32_path
+        import native_episode_artifacts as artifacts
     finally:
         del sys.path[0]
 
 ROOT = Path(__file__).resolve().parents[1]
-STABLE_DLL_NAME = 'scapi_stage5_v63_selected_path.dll'
-STABLE_NEXT_DLL_NAME = 'scapi_stage5_v63_next_episode.dll'
-STABLE_LOADER_NAME = 'stage5_loader_v63_selected_path.exe'
-STABLE_NEXT_LOADER_NAME = 'stage5_loader_v63_next_episode.exe'
+check_episode_paths = artifacts.check_episode_paths
+fits_win32_path = artifacts.fits_win32_path
+STABLE_DLL_NAME = artifacts.TEMPLATE.name
+STABLE_NEXT_DLL_NAME = artifacts.NEXT_TEMPLATE.name
+STABLE_LOADER_NAME = artifacts.CURRENT_LOADERS[0][1].name
+STABLE_NEXT_LOADER_NAME = artifacts.CURRENT_LOADERS[1][1].name
 
 
 def wide_path_literal(path):
@@ -78,7 +80,7 @@ def main(argv=None):
     parser.add_argument('--tcc', type=Path, required=True, help='existing 32-bit TinyCC executable')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'build/stage5')
     parser.add_argument('--visible-phase-diagnostic', action='store_true',
-                        help='optional v50/ABI28 diagnostic source candidate; default v63/ABI27')
+                        help=f'optional v50/ABI28 diagnostic source candidate; default {artifacts.RELEASE}/ABI27')
     args = parser.parse_args(argv)
     compiler = args.tcc.resolve(strict=True)
     output = args.output_dir.resolve()
