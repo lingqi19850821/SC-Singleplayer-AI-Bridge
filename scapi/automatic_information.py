@@ -11,7 +11,6 @@ import time
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
-from .addon_placement import AddonPlacementSearch
 from .panel_knowledge import normalize_building_footprint
 from .stage4 import SPELL_VISIBLE_STATES
 from .observation_delivery import ObservationDelivery, position_patch
@@ -507,7 +506,7 @@ class AutomaticInformation:
         self._enemy_frame_scope = None
         self.last_step = None
         self.last_preview = None
-        self._addon_search = AddonPlacementSearch()
+        self._pending_footprint = None
         self._completion_stream = uuid.uuid4().hex
         if outbox is not None:
             knowledge=getattr(getattr(runtime,'api',None),'_knowledge',None)
@@ -905,6 +904,7 @@ class AutomaticInformation:
 
     def remember_target(self, result):
         if result.get('status') == 'target_required':
+            self._pending_footprint = None
             self.pending_target = result.get('target')
             self.target_mode = result.get('mode')
 
@@ -961,106 +961,60 @@ class AutomaticInformation:
         self.publish([{'source':'placement_preview','update':'replace','result':result}])
         return result
 
-    def _remember_addon_footprint(self, selection, terrain, result):
-        """Persist only geometry the native preview actually returned."""
-        if not isinstance(result, dict) or result.get('status') != 'observed':
-            return
-        preview = result.get('preview')
-        if not isinstance(preview, dict):
-            return
-        main = preview.get('main_footprint')
-        members = selection.get('members') if isinstance(selection, dict) else None
-        member = members[0] if isinstance(members, list) and len(members) == 1 else None
-        if not isinstance(main, dict) or not isinstance(member, dict):
-            return
-        api = getattr(self.runtime, 'api', None)
-        knowledge = getattr(api, '_knowledge', None)
-        remember = getattr(knowledge, 'remember_building_footprint', None)
-        kind_for_token = getattr(knowledge, 'kind_for_token', None)
-        kind = kind_for_token(member.get('type_token')) if callable(kind_for_token) else None
-        if not callable(remember) or kind is None:
-            return
-        addon = preview.get('addon_footprint')
-        addon_geometry = None
-        if isinstance(addon, dict):
-            offset = terrain.get('placement_addon_offset') if isinstance(terrain, dict) else None
-            addon_geometry = {'width_px': addon.get('width'),
-                              'height_px': addon.get('height')}
-            dx = offset.get('x') if isinstance(offset, dict) else None
-            dy = offset.get('y') if isinstance(offset, dict) else None
-            if (type(dx) is not int or type(dy) is not int) and all(
-                    type(main.get(axis)) is int for axis in ('x', 'y')):
-                if all(type(addon.get(axis)) is int for axis in ('x', 'y')):
-                    dx, dy = addon['x'] - main['x'], addon['y'] - main['y']
-            if type(dx) is int and type(dy) is int:
-                addon_geometry['dx_px'] = dx
-                addon_geometry['dy_px'] = dy
-        try:
-            footprint = normalize_building_footprint(
-                main.get('width'), main.get('height'), addon=addon_geometry)
-        except (TypeError, ValueError):
-            return
-        observation = None
-        if (type(preview.get('epoch')) is int and preview['epoch']
-                and type(preview.get('observed_frame')) is int
-                and type(preview.get('observed_tick_ms')) is int):
-            observation = {'observed_tick_ms': preview['observed_tick_ms'],
-                           'observed_frame': preview['observed_frame'],
-                           'observed_epoch': preview['epoch']}
-        name = member.get('name')
-        if not isinstance(name, str) or not name:
-            name = None
-        remember(kind, name, footprint, observation=observation,
-                 notice_run_ref=(getattr(self.runtime, 'run_ref', None)
-                                 if self.outbox is not None else None))
-
-    def _automatic_addon_preview(self, selection, view):
+    def _observe_grid_footprint(self, grid):
+        """Learn combined geometry from the same grid as the player. Never probe a site."""
+        self._pending_footprint = None
         target = self.pending_target
-        if self.target_mode != 'placing' or not isinstance(target, dict) or view.get('status') != 'observed':
-            return None
-        terrain = view.get('terrain')
-        if not isinstance(terrain, dict) or terrain.get('status') != 'observed':
-            return None
-        offset = terrain.get('placement_addon_offset', {})
-        if not (offset.get('x') or offset.get('y')):
-            return None
+        addon = grid.get('addon_footprint')
+        if not isinstance(addon, dict) or not target or target.get('count') != 1:
+            return
+        if (grid.get('epoch'), grid.get('selection_generation'), grid.get('target_generation')) != (
+                target['epoch'], target['generation'], target['target_generation']):
+            return
+        main = grid.get('footprint') or {}
+        offset = addon.get('offset') or {}
+        try:
+            footprint = normalize_building_footprint(main['width'], main['height'], addon={
+                'width_px': addon['width'], 'height_px': addon['height'],
+                'dx_px': offset['x'], 'dy_px': offset['y']})
+        except (KeyError, ValueError, TypeError):
+            return
+        if any(type(grid.get(key)) is not int for key in ('observed_tick_ms', 'observed_frame', 'epoch')):
+            return
+        observation = {'observed_tick_ms': grid['observed_tick_ms'], 'observed_frame': grid['observed_frame'],
+                       'observed_epoch': grid['epoch']}
+        # Some immediate replies have only a ticket. The regular selection
+        # scan can supply its member later without an extra mailbox read.
+        self._pending_footprint = (dict(target), footprint, observation)
+        self._learn_grid_footprint(self.feedback_cache.get('current_selection', {}).get('result', {}))
+
+    def _learn_grid_footprint(self, selection):
+        if self._pending_footprint is None:
+            return
+        target, footprint, observation = self._pending_footprint
         api = self.runtime.api
-        identity = (api._pid, api._creation, api._epoch)
-        if identity != (target.get('pid'), target.get('process_creation'), target.get('epoch')):
-            return None
-        epoch, generation, target_serial = target['epoch'], target.get('generation'), target.get('target_generation')
-        selected = selection.get('selection', {})
-        if ((terrain.get('epoch'), terrain.get('selection_generation'), terrain.get('target_generation'))
-                != (epoch, generation, target_serial)
-                or (selected.get('epoch'), selected.get('generation'), selected.get('count'))
-                != (epoch, generation, 1) or target.get('count') != 1
-                or selection.get('owned') is not True):
-            return None
-        members = selection.get('members', [])
-        position = members[0].get('position') if len(members) == 1 else None
-        if not isinstance(position, dict) or any(type(position.get(k)) is not int for k in ('x', 'y')):
-            return None
-        camera = terrain.get('camera', {})
-
-        def is_current():
-            if self.runtime.api is not api or self.pending_target != target or self.target_mode != 'placing':
-                return False
-            native = api._client.peek()
-            return (native.get('epoch'), native.get('selection_generation'), native.get('target_serial'),
-                    native.get('selection_count'), native.get('camera_x'), native.get('camera_y')) == (
-                        epoch, generation, target_serial, 1, camera.get('x'), camera.get('y'))
-
-        def preview_at(point):
-            return self.runtime.dispatch('placement_preview', {
-                'ticket': dict(target), 'x': point[0], 'y': point[1], 'anchor': 'main_building_top_left'})
-
-        result = yield from self._addon_search.scan(
-            terrain, target, (position['x'], position['y']), preview_at, is_current)
-        if result is None:
-            return {'status': 'unavailable', 'placement': 'addon',
-                    'reason': 'placement_changed_during_preview', 'command_issued': False}
-        self._remember_addon_footprint(selection, terrain, result)
-        return result
+        identity = (getattr(api, '_pid', None), getattr(api, '_creation', None), getattr(api, '_epoch', None))
+        if (self.target_mode != 'placing' or self.pending_target != target or
+                identity != (target['pid'], target['process_creation'], target['epoch'])):
+            self._pending_footprint = None
+            return
+        ticket = selection.get('selection') or {}
+        members = selection.get('members') or []
+        if (selection.get('owned') is not True or len(members) != 1 or
+                any(ticket.get(k) != target[k] for k in ('pid', 'process_creation', 'epoch', 'generation', 'count'))):
+            return
+        knowledge = getattr(api, '_knowledge', None)
+        lookup = getattr(knowledge, 'kind_for_token', None)
+        remember = getattr(knowledge, 'remember_building_footprint', None)
+        if not callable(lookup) or not callable(remember) or not isinstance(members[0], dict):
+            return
+        member = members[0]
+        kind = lookup(member.get('type_token'))
+        if kind is None:
+            return
+        remember(kind, member.get('name') or None, footprint, observation=observation,
+                 notice_run_ref=getattr(self.runtime, 'run_ref', None) if self.outbox is not None else None)
+        self._pending_footprint = None
 
     def flush_learning(self):
         """Before a command: persist completion, without a second full scan."""
@@ -2082,7 +2036,11 @@ class AutomaticInformation:
         kept = []
         changed = False
         for row in rows:
-            if (isinstance(row, dict) and row.get('kind') == 'own_under_attack'
+            if AutomaticInformation.is_attack_location_alert(row) and 'victim_entity_token' in row:
+                # Previously decoded alerts may still carry the old per-unit identity.
+                changed = True
+                kept.append({k: v for k, v in row.items() if k != 'victim_entity_token'})
+            elif (isinstance(row, dict) and row.get('kind') == 'own_under_attack'
                     and row.get('location_alert') is True and row.get('offscreen') is not True):
                 changed = True
                 if row.get('feedback') == 'visible_weapon_impact':
@@ -2181,6 +2139,8 @@ class AutomaticInformation:
         return result
 
     def _cache_feedback(self, source, result):
+        if source == 'current_selection':
+            self._learn_grid_footprint(result)
         if source in ('resources','state','current_selection','command_card'):
             value = deepcopy(result)
         elif source=='own_units':
@@ -2236,6 +2196,7 @@ class AutomaticInformation:
                     grid = observe_grid(TargetTicket(**self.pending_target))
                     feedback['placement_grid'] = grid
                     if grid.get('status') == 'observed':
+                        self._observe_grid_footprint(grid)
                         try:
                             feedback['placement_grid'] = dict(grid, raster=placement_raster(grid))
                         except (ValueError, KeyError, TypeError):
@@ -2301,7 +2262,7 @@ class AutomaticInformation:
             else:
                 feedback['status'] = 'ok'
             if card.get('status') == 'observed' and card.get('mode') not in ('placing','targeting'):
-                self.pending_target = self.target_mode = None
+                self.pending_target = self.target_mode = self._pending_footprint = None
                 feedback['target'] = feedback['mode'] = None
                 feedback.pop('placement_grid', None)
         except (TypeError,ValueError,KeyError,AttributeError):
@@ -2570,7 +2531,6 @@ class AutomaticInformation:
                                  current.get('selection_generation') == selected.get('generation') and
                                  current.get('selection_count') == selected.get('count'))
         card = None
-        placement_sites = None
         if not selection_current:
             # A foreground action may have changed selection after this scan
             # yielded. Do not clear its newly returned enabled-button cache.
@@ -2596,10 +2556,7 @@ class AutomaticInformation:
             if callable(sites):
                 if self._build_sites_active(card, self.target_mode):
                     observed_sites = text_read(sites, encoding='cp1252')
-                    if self.target_mode == 'placing' and observed_sites.get('status') != 'outcome_unknown':
-                        placement_sites = observed_sites
-                    else:
-                        self._record(records, 'build_sites', observed_sites)
+                    self._record(records, 'build_sites', observed_sites)
                 else:
                     # Never pre-scan idle/mining/combat or ordinary selections.
                     self._record(records,'build_sites',{'status':'unavailable',
@@ -2610,7 +2567,7 @@ class AutomaticInformation:
             self._record(records, 'selected_panel', {'status': 'unavailable', 'reason': 'no_selection'})
             self._record(records, 'command_card', {'status': 'unavailable', 'reason': 'no_selection'})
             self._record(records, 'build_sites', {'status': 'unavailable', 'reason': 'no_selection'})
-        if static or placement_sites is not None or self.last_view is None:
+        if static or self.target_mode == 'placing' or self.last_view is None:
             view = text_read(api.observe_view, unit_budget=UNIT_CAPACITY, encoding='cp1252')
             self._record(records, 'observe_view', view)
             if self.schedule is not None:
@@ -2619,9 +2576,6 @@ class AutomaticInformation:
                 if not force:
                     self.flush_partial()
             yield 'observe_view'
-        if placement_sites is not None:
-            addon_sites = yield from self._automatic_addon_preview(selection, view)
-            self._record(records, 'build_sites', addon_sites if addon_sites is not None else placement_sites)
         self._record(records, 'building_memory_status', self._call(api.building_memory_status))
         yield 'building_memory_status'
         memory_source = 'buildings:' + api._building_memory.session_key

@@ -188,6 +188,7 @@ static ScapiSceneTrack scene_tracks[1700];
 static DWORD scene_contact_kind[1700];
 static DWORD scene_epoch,scene_count,contact_serial;
 #ifdef SCAPI_STAGE5
+static DWORD stage5_publish_enemy_contact(int x,int y,DWORD contact,DWORD identity);
 /* Called only after the existing scene qualification and dwell. The public
    hit-test anchor may be a footprint edge; never substitute it for footing. */
 static void stage5_view_terrain_source(ScapiViewItem *item,BYTE *u,BYTE *sp) {
@@ -265,28 +266,31 @@ static void stage4_contact_hint(BYTE *sp,int *x,int *y) {
 }
 /* Target1.05 DrawMinimapUnits 0x46B0E0 filters: Subunit, traps/doors, Dark
    Swarm and Disruption Web never become live minimap contacts. Loaded units,
-   spells, resources and critters are likewise not map contacts. Foreign
-   entities additionally need one footprint tile in current vision; explored
-   fog alone cannot keep a contact alive. Fixtures with no readable tile array
-   retain the existing sprite/detection evidence only. */
-static int stage4_minimap_contact_eligible(BYTE *u,BYTE *sp,DWORD type,DWORD owner,
-                                           DWORD local,DWORD mask) {
-    DWORD width,height,count,status=*(DWORD*)(u+0xdc),*tiles;
-    short *edges;
-    int x,y,l,t,r,b,xx,yy;
+   spells, resources and critters are likewise not map contacts. */
+static int stage4_minimap_actor(BYTE *u,DWORD type,DWORD owner,DWORD local) {
     if(owner==local || owner>=12 || type>=228)return 0;
     if((U32(0x6b0358+type*4u)&0x10u) ||
        (type>=0xcbu && type<=0xd5u) || type==0xcau || type==0x69u)return 0;
-    if((status&0x40u) || type==33u || type==101u || type==214u)return 0;
+    if((*(DWORD*)(u+0xdc)&0x40u) || type==33u || type==101u || type==214u)return 0;
     if((type>=176u && type<=178u) || type==188u)return 0;
     if(type==89u || type==90u || (type>=93u && type<=96u))return 0;
+    return 1;
+}
+/* A stale sprite or hit-test result in fog must not extend a sighting.
+   An unavailable tile array cannot establish a minimap-only enemy sighting.
+   Independent screen hit tests and the existing non-enemy fallback remain. */
+enum { S4_VISION_UNKNOWN=-1,S4_VISION_FOG=0,S4_VISION_CURRENT=1 };
+static int stage4_footprint_vision(BYTE *sp,DWORD type,DWORD mask) {
+    DWORD width,height,count,*tiles;
+    short *edges;
+    int x,y,l,t,r,b,xx,yy;
     width=SCAPI_State.width_tiles;height=SCAPI_State.height_tiles;
-    if(!width || !height || width>256 || height>256)return 1;
+    if(!width || !height || width>256 || height>256)return S4_VISION_UNKNOWN;
     count=width*height;
     tiles=(DWORD*)(uintptr_t)SCAPI_State.tile_pointer;
-    if(!readable(tiles,count*4u))return 1;
+    if(!readable(tiles,count*4u))return S4_VISION_UNKNOWN;
     x=*(short*)(sp+20);y=*(short*)(sp+22);
-    if(x<0 || y<0 || (DWORD)x>=width*32u || (DWORD)y>=height*32u)return 0;
+    if(x<0 || y<0 || (DWORD)x>=width*32u || (DWORD)y>=height*32u)return S4_VISION_FOG;
     edges=(short*)(AT(0x6af898)+type*8u);
     if(readable(edges,8)) {
         l=x-edges[0];t=y-edges[1];r=x+edges[2];b=y+edges[3];
@@ -294,12 +298,12 @@ static int stage4_minimap_contact_eligible(BYTE *u,BYTE *sp,DWORD type,DWORD own
     if(l<0)l=0;if(t<0)t=0;
     if(r>=(int)(width*32u))r=(int)(width*32u)-1;
     if(b>=(int)(height*32u))b=(int)(height*32u)-1;
-    if(l>r || t>b)return 0;
+    if(l>r || t>b)return S4_VISION_FOG;
     for(yy=t/32;yy<=b/32;++yy)for(xx=l/32;xx<=r/32;++xx) {
         DWORD bit=(DWORD)yy*width+(DWORD)xx;
-        if(!(tiles[bit]&mask))return 1;
+        if(!(tiles[bit]&mask))return S4_VISION_CURRENT;
     }
-    return 0; /* all footprint tiles are explored fog, not current vision */
+    return S4_VISION_FOG;
 }
 static void stage4_view_sample(void) {
     DWORD i,now=real_tick(),start=now,local=U32(0x4f30c0),mask=U32(0x65098c);
@@ -327,12 +331,12 @@ static void stage4_view_sample(void) {
     scene_camera_x=SCAPI_State.camera_x;scene_camera_y=SCAPI_State.camera_y;
 #endif
 #ifdef SCAPI_STAGE5
-    stage5_entity_frame_begin();
+    stage5_entity_frame_begin(now);
 #endif
     for(i=0;i<1700;++i) {
         BYTE *u=AT(0x5b2e68)+i*0x148u,*sp=*(BYTE**)(u+12);
         ScapiSceneTrack *track=&scene_tracks[i];
-        DWORD type,owner,rel,elapsed;int inside,anchor=0,x=0,y=0;
+        DWORD type,owner,rel,elapsed;int inside,minimap,anchor=0,x=0,y=0;
         if(!sp || (u[0x4d]==0 && u[0x4e]==1) || !readable(sp,0x24)) {
             if(track->live)stage4_forget(track);continue;
         }
@@ -356,12 +360,23 @@ static void stage4_view_sample(void) {
            ((*(DWORD*)(u+0xdc)&0x300u) && !(*(DWORD*)(u+0xe4)&mask))) {
             if(track->live)stage4_forget(track);continue;
         }
+        rel=owner==local?1:owner>=8?4:(U8(0x50d39c+12*local+owner)?2:3);
+        minimap=stage4_minimap_actor(u,type,owner,local);
+        if(rel==3) {
+            int vision=stage4_footprint_vision(sp,type,mask);
+            if((sp[14]&0x20u) || (*(DWORD*)(u+0xdc)&0x60u) || vision==S4_VISION_FOG) {
+                if(track->live)stage4_forget(track);
+                continue;
+            }
+            if(vision!=S4_VISION_CURRENT)minimap=0;
+        } else if(minimap) {
+            minimap=SCAPI_State.events_enabled && stage4_footprint_vision(sp,type,mask)!=S4_VISION_FOG;
+        }
         if(!track->live || track->unique!=u[0xa5] || track->owner!=owner ||
            track->type!=type || track->sprite!=(DWORD)(uintptr_t)sp) {
             stage4_forget(track);track->live=1;track->unique=u[0xa5];
             track->owner=owner;track->type=type;track->sprite=(DWORD)(uintptr_t)sp;
         }
-        rel=owner==local?1:owner>=8?4:(U8(0x50d39c+12*local+owner)?2:3);
 #if SCAPI_VERSION >= 27
         if(type==85u) {
             /* This sprite cannot be returned by HitFn. Keep the ordinary
@@ -373,8 +388,13 @@ static void stage4_view_sample(void) {
             inside=operable_part(u);
             if(inside)anchor=stage4_view_anchor(u,&x,&y);
         }
-        if(SCAPI_State.events_enabled &&
-           stage4_minimap_contact_eligible(u,sp,type,owner,local,mask)) {
+#ifdef SCAPI_STAGE5
+        if(minimap || anchor) {
+            if(rel==3)stage5_enemy_sight(i,u,sp,owner,type);
+            else if(stage5_entities[i].enemy)memset(&stage5_entities[i],0,sizeof(stage5_entities[i]));
+        }
+#endif
+        if(SCAPI_State.events_enabled && minimap) {
             DWORD kind=rel==3?S4_EVENT_CONTACT:
                 stage4_rescuable_owner(owner)?S5_EVENT_RESCUABLE_CONTACT:
                 rel==2?S5_EVENT_ALLIED_CONTACT:S5_EVENT_NEUTRAL_CONTACT;
@@ -395,8 +415,15 @@ static void stage4_view_sample(void) {
                     int hx,hy;stage4_contact_hint(sp,&hx,&hy);
                     if(contact_serial==0xffffffffu)track->contact_state=2;
                     else {
+                        DWORD result;
                         track->contact_id=++contact_serial;
-                        track->contact_state=stage4_publish(kind,hx,hy,track->contact_id)==0?1:2;
+#ifdef SCAPI_STAGE5
+                        if(rel==3)result=stage5_publish_enemy_contact(hx,hy,track->contact_id,
+                                                                      stage5_enemy_identity(i,0));
+                        else
+#endif
+                            result=stage4_publish(kind,hx,hy,track->contact_id);
+                        track->contact_state=result==0?1:2;
                         if(track->contact_state==1)scene_contact_kind[i]=kind;
                     }
                 }
@@ -421,9 +448,7 @@ static void stage4_view_sample(void) {
             item->x=x;item->y=y;item->relation=rel;
             item->private_type=type;item->private_owner=owner;
 #ifdef SCAPI_STAGE5
-            /* The private observation serial never reuses packet incarnations.
-               Foreign entities reach it only through the lawful dwell gate. */
-            item->flags|=stage5_entity_observe(u,owner==local)<<5;
+            item->flags|=(rel==3?stage5_enemy_identity(i,1):stage5_entity_observe(u,owner==local))<<5;
             stage5_view_terrain_source(item,u,sp);
             if(rel==3 && (U32(0x6b0358+type*4u)&1u))
                 stage5_buildings_seen(u,type,owner,item->visual,x,y,now);
@@ -466,7 +491,7 @@ static void stage4_view_sample(void) {
     }
 #ifdef SCAPI_STAGE5
     stage5_harvest_frame_end(gatherers);
-    stage5_entity_frame_end();
+    stage5_entity_frame_end(now);
     stage5_buildings_end(now);
 #endif
     SCAPI_State.view_ready=scene_count!=0;

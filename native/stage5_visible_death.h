@@ -19,7 +19,7 @@ static void stage5_visible_death(BYTE *u) {
     DWORD local=U32(0x4f30c0),owner,type,slot,now,flags;
     BYTE *sp,payload[4];int x,y;
     const ScapiSceneTrack *track;
-    const S5EntityIdentity *entity;
+    S5EntityIdentity *entity;
     /* The event callback already checked the UI thread and stream epoch.
        Require a qualified view identity AND a fresh visible point before
        deletion. Never allocate an identity merely because something died. */
@@ -41,12 +41,14 @@ static void stage5_visible_death(BYTE *u) {
        SCAPI_State.width_tiles!=U16(0x4fef3c) || SCAPI_State.height_tiles!=U16(0x4fef3e) ||
        SCAPI_State.camera_x!=I32(0x51bce4) || SCAPI_State.camera_y!=I32(0x51bce0) ||
        SCAPI_State.camera_max_x!=I32(0x51bcd0) || SCAPI_State.camera_max_y!=I32(0x51bcac) ||
-       !stage4_view_anchor(u,&x,&y))return;
+       !stage4_view_anchor(u,&x,&y) ||
+       (owner!=local && stage4_footprint_vision(sp,type,U32(0x65098c))==S4_VISION_FOG))return;
     /* Private journal body: sprite (LE16), type for learned-name lookup,
        bit 0 enemy, bit 1 building. Larvae never expose coordinates. */
     flags=(owner!=local?1u:0u)|((U32(0x6b0358+type*4u)&1u)?2u:0u);
     payload[0]=sp[8];payload[1]=sp[9];payload[2]=(BYTE)type;payload[3]=(BYTE)flags;
     if(type==35)x=y=-1;
     stage4_event_append_at(now,S5_EVENT_VISIBLE_DEATH,x,y,entity->identity,payload,sizeof(payload));
+    if(owner!=local)memset(entity,0,sizeof(*entity));
 }
 #endif

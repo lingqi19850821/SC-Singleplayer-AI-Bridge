@@ -38,6 +38,7 @@ static int stage5_weapon_visible(BYTE *u,int *x,int *y) {
 static int stage5_own_entity(BYTE *u,DWORD local);
 typedef struct S5AttackLocation {
     int pixel_x,pixel_y,camera_x,camera_y;
+    BYTE victim_type;
 } S5AttackLocation;
 typedef struct S5AttackClock {
     DWORD identity,unique,sprite,sent_tick;
@@ -55,6 +56,7 @@ static int stage5_attack_location(BYTE *u,S5AttackLocation *out) {
     if(local>=12 || !stage5_own_entity(u,local) || (*(DWORD*)(u+0xdc)&0x60u) ||
        !scale || scale>64 || SCAPI_State.width_tiles!=tiles_x || SCAPI_State.height_tiles!=tiles_y)return 0;
     sprite=*(BYTE**)(u+12);type=*(WORD*)(u+0x64);
+    out->victim_type=(BYTE)type; /* stage5_own_entity checked type < 228 */
     if((type==73 || type==85) && (sprite[14]&0x20u))return 0; /* recalled fighter */
     wx=*(short*)(sprite+20);wy=*(short*)(sprite+22);
     if(wx<0 || wy<0 || (DWORD)wx>=tiles_x*32u || (DWORD)wy>=tiles_y*32u)return 0;
@@ -81,11 +83,12 @@ static void stage5_attack_notice(BYTE *u,const S5AttackLocation *loc) {
     S5AttackClock *clock=&stage5_attack_clocks[slot];
     if(clock->sprite==sprite && clock->unique==unique && clock->identity==identity &&
        (DWORD)(now-clock->sent_tick)<2000u)return;
-    /* The existing type 20 layout carries two HUD axes and two camera axes. */
+    /* Lifetime stays in the private clock. The sole binary body byte is
+       the observed own type, including type 0. Older records had no body. */
     packed_pixel=(DWORD)loc->pixel_x|((DWORD)loc->pixel_y<<10);
     packed_camera=(DWORD)loc->camera_x|((DWORD)loc->camera_y<<16);
     if(stage4_event_append_at(now,S5_EVENT_ATTACK_LOCATION,(int)packed_pixel,(int)packed_camera,
-                              identity|0x80000000u,NULL,0)==SCAPI_EVENT_OK) {
+                              0x80000000u,&loc->victim_type,1)==SCAPI_EVENT_OK) {
         clock->identity=identity;clock->unique=unique;clock->sprite=sprite;clock->sent_tick=now;
     }
 }

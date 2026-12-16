@@ -39,7 +39,7 @@ class EpisodePaths(unittest.TestCase):
                 self.assertTrue(dll.name.startswith('scapi_'))
                 self.assertIn(self.token, dll.name)
                 self.assertNotEqual(dll.name, episode._paths('f' * 32)[1].name)
-                original = episode._version_paths('v65', self.token)
+                original = episode._version_paths('v66', self.token)
                 self.assertEqual((folder, dll, loader) == original, size <= 141)
                 for expected in ((folder, dll, loader), original):
                     self.assertEqual(episode._episode_layout(expected[1])[:3], expected)
@@ -50,14 +50,16 @@ class EpisodePaths(unittest.TestCase):
     def test_short_legacy_episode_still_requires_its_exact_template(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
-            current, prior, legacy = base / 'v65.dll', base / 'v64.dll', base / 'v63.dll'
+            current, prior, older, legacy = (base / f'v{v}.dll' for v in (66, 65, 64, 63))
             current.write_bytes(b'current')
             prior.write_bytes(b'prior')
+            older.write_bytes(b'older')
             legacy.write_bytes(b'legacy')
             # Force the short-name layout without relying on the OS temp path.
             with patch.object(episode, 'EPISODE_ROOT', base), \
                     patch.object(episode, 'TEMPLATE', current), \
-                    patch.object(episode, 'LEGACY_V64_TEMPLATE', prior), \
+                    patch.object(episode, 'LEGACY_V65_TEMPLATE', prior), \
+                    patch.object(episode, 'LEGACY_V64_TEMPLATE', older), \
                     patch.object(episode, 'LEGACY_V63_TEMPLATE', legacy), \
                     patch.object(episode, 'fits_win32_path', side_effect=lambda p: '_episode_' not in p.name):
                 directory, dll, loader = episode._paths(self.token)
@@ -66,7 +68,7 @@ class EpisodePaths(unittest.TestCase):
                 loader.write_bytes((str(PureWindowsPath(dll)) + '\0').encode('utf-16le'))
                 descriptor = {'schema': episode.SCHEMA, 'identity': self.token, 'candidate': str(dll),
                               'loader': str(loader), 'loader_source': str(episode.SOURCE)}
-                for template in (legacy, prior, current):
+                for template in (legacy, older, prior, current):
                     descriptor['source_candidate'] = str(template)
                     (directory / 'artifact.json').write_text(json.dumps(descriptor), encoding='utf-8')
                     dll.write_bytes(template.read_bytes())

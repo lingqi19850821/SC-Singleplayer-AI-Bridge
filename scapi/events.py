@@ -41,7 +41,7 @@ class EventLog:
         offscreen=bool(e.color&0x80000000)
         if (e.x<0 or e.y<0 or e.color&0x78000000 or
                 camera_x>=8192 or camera_y>=8192 or camera_x%8 or camera_y%8 or
-                (e.type==ATTACK_LOCATION and (weapon_id or e.text)) or
+                (e.type==ATTACK_LOCATION and weapon_id) or
                 (e.type==LOCATED_WEAPON and offscreen)):
             raise ValueError('invalid captured attack location')
         pixel_x=e.x&1023
@@ -50,14 +50,23 @@ class EventLog:
             # v59 combined this old visible observation with a new location
             # alert. Restore exactly the ordinary type 9 observation.
             return self._visible_impact(weapon_id,e.text,pixel_x,pixel_y)
+        if e.text and (len(e.text)!=1 or e.text[0]>=228 or e.color!=0x80000000):
+            raise ValueError('invalid captured attack victim type')
         if not offscreen:
             # v59 could write this for an occluded or unclassified victim.
             return None
         row={'kind':'own_under_attack','location_alert':True,'offscreen':True,
              'minimap_pixel':{'x':pixel_x,'y':pixel_y},'camera_target':{'x':camera_x,'y':camera_y}}
-        identity=e.color&0x07ffffff
-        if identity and self._weapon_knowledge is not None:
-            row['victim_entity_token']=self._weapon_knowledge.token('entity',f'lifetime:{identity}')
+        # Old empty-body records carried only a lifetime in the low bits.
+        # Never infer a type from that number or from the current roster.
+        knowledge=self._weapon_knowledge
+        if e.text and knowledge is not None:
+            kind=e.text[0]
+            name=knowledge.name(kind)
+            if name:
+                row['victim_type_name']=name
+            else:
+                row['victim_type_token']=knowledge.token('type',kind)
         return row
 
     def _visible_death(self,e):
@@ -112,6 +121,12 @@ class EventLog:
             elif e.type==3:
                 row.update(kind='offscreen_enemy_contact',contact=e.color)
                 if e.x>=0 and e.y>=0:row['minimap_pixel']={'x':e.x,'y':e.y}
+                if e.text:
+                    identity=int.from_bytes(e.text,'little')
+                    if len(e.text)!=4 or not 0<identity<=0x07ffffff:
+                        raise ValueError('invalid captured enemy contact identity')
+                    if self._weapon_knowledge is not None:
+                        row['entity_token']=self._weapon_knowledge.token('entity',f'lifetime:{identity}')
             elif e.type==4:
                 row.update(kind='contact_no_longer_current',contact=e.color)
             elif e.type==5:

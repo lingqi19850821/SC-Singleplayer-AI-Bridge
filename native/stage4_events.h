@@ -145,6 +145,13 @@ static DWORD stage4_publish(DWORD kind,int x,int y,DWORD token) {
     return stage4_event_append(kind,x,y,token,0,0);
 }
 #ifdef SCAPI_STAGE5
+/* Contact serials pair each episode with its stale record. The independent
+   lifetime is private LE32 on x86 and salted by the same scope as the view. */
+static DWORD stage5_publish_enemy_contact(int x,int y,DWORD contact,DWORD identity) {
+    if(!stage4_event_ready())return SCAPI_EVENT_E_EPOCH;
+    if(!identity)return SCAPI_EVENT_E_EXHAUSTED;
+    return stage4_event_append(S4_EVENT_CONTACT,x,y,contact,(const BYTE*)&identity,sizeof(identity));
+}
 #include "stage5_minimap_ping.h"
 #include "stage5_weapon_feedback.h"
 #include "stage5_visible_death.h"
