@@ -16,7 +16,6 @@ _RADIUS = 24
 _STEP = 3
 _FEATURE_SIZE = (2 * _RADIUS // _STEP) ** 2
 _MAX_TEMPLATES = 512
-_MAX_CANDIDATES = 32
 _MAX_LEARN = 24
 
 
@@ -159,7 +158,7 @@ def _match_region(rgb, width, camera, positions, samples, viewport, cells):
              "source": "current_rendered_texture_match"}, pos)
 
 
-def _sample_points(center, candidate, minimap):
+def _sample_points(center, candidate, minimap, cells):
     yield center
     if candidate["position_source"] != "minimap_region":
         return
@@ -171,13 +170,26 @@ def _sample_points(center, candidate, minimap):
     # lattice around the displayed cell, without looking up any game entity.
     scale = world["width_px"] // size
     offsets = {0, scale // 4, - (scale // 4), scale // 2, - (scale // 2)}
-    bounds = candidate["world_bounds"]
+    bounds = candidate["visible_bounds"]
+    seen = {center}
     for dx in sorted(offsets):
         for dy in sorted(offsets):
             x, y = center[0] + dx, center[1] + dy
             if ((dx or dy) and bounds["left"] <= x < bounds["right"]
                     and bounds["top"] <= y < bounds["bottom"]):
+                seen.add((x, y))
                 yield x, y
+    # A color patch can straddle shroud or be clipped by the camera. Also
+    # sample the explored part of every intersecting tile, even if the marker
+    # center and its quantisation lattice are entirely in unknown terrain.
+    for ty in range(bounds["top"] // 32 * 32, bounds["bottom"], 32):
+        for tx in range(bounds["left"] // 32 * 32, bounds["right"], 32):
+            if cells.get((tx, ty)) != "explored_fog":
+                continue
+            point = ((max(tx, bounds["left"]) + min(tx + 32, bounds["right"])) // 2,
+                     (max(ty, bounds["top"]) + min(ty + 32, bounds["bottom"])) // 2)
+            if point not in seen:
+                yield point
 
 
 def _terrain_at(cells, p):
@@ -262,31 +274,34 @@ def _candidate_points(markers, remembered, camera):
         if point is not None and _on_screen(camera, point):
             positions.append(point)
     represented = set()
-    candidates = []
     for row in markers:
         bounds = row.get("world_bounds")
         if not bounds:
             continue
-        nearby = [p for p in positions if bounds["left"] <= p[0] < bounds["right"]
-                  and bounds["top"] <= p[1] < bounds["bottom"]]
+        left = max(camera["x"], bounds["left"])
+        top = max(camera["y"], bounds["top"])
+        right = min(camera["x"] + camera["width"], bounds["right"])
+        bottom = min(camera["y"] + camera["height"], bounds["bottom"])
+        if left >= right or top >= bottom:
+            continue
+        visible = {"left": left, "top": top, "right": right, "bottom": bottom}
+        nearby = [p for p in positions if left <= p[0] < right and top <= p[1] < bottom]
         cx = (bounds["left"] + bounds["right"]) // 2
         cy = (bounds["top"] + bounds["bottom"]) // 2
         center = (cx, cy)
-        if not _on_screen(camera, center) and not nearby:
-            continue
+        if not _on_screen(camera, center):
+            center = ((left + right) // 2, (top + bottom) // 2)
         # Separate legally remembered points sharing a displayed region. A collapsed
         # minimap color blob gives no warrant for choosing a single building identity.
         for p in (nearby or [center]):
-            if p in represented:
-                continue
-            represented.add(p)
-            candidates.append((p, {"pixel": row["pixel"], "world_bounds": bounds,
-                                   "position_source": "last_seen_building" if nearby else "minimap_region"}))
+            if nearby:
+                represented.add(p)
+            yield p, {"pixel": row["pixel"], "world_bounds": bounds, "visible_bounds": visible,
+                      "position_source": "last_seen_building" if nearby else "minimap_region"}
     for p in positions:
         if p not in represented:
             represented.add(p)
-            candidates.append((p, {"position_source": "last_seen_building"}))
-    return candidates
+            yield p, {"position_source": "last_seen_building"}
 
 
 def inspect_viewport(rgb, frame_width, frame_height, minimap, viewport):
@@ -298,6 +313,13 @@ def inspect_viewport(rgb, frame_width, frame_height, minimap, viewport):
     pixels = b"".join(rgb[y * frame_width * 3:(y * frame_width + width) * 3] for y in range(height))
     raster = {"width": width, "height": height, "encoding": "png_base64",
               "data": base64.b64encode(encode_rgb_png(width, height, pixels)).decode("ascii")}
+    result = _inspect_candidates(rgb, frame_width, camera, minimap, viewport, learn=True)
+    if result["status"] == "observed":
+        result["raster"] = raster
+    return result
+
+
+def _inspect_candidates(rgb, frame_width, camera, minimap, viewport, *, learn=False):
     cells = _legal_terrain(viewport)
     store = viewport.get("appearance_store")
     confirm = viewport.get("confirm_current")
@@ -310,24 +332,26 @@ def inspect_viewport(rgb, frame_width, frame_height, minimap, viewport):
             store_status = "unavailable"
 
     learned = (_visible_samples(rgb, frame_width, camera, cells, viewport)
-               if store is not None and callable(confirm) else [])
+               if learn and store is not None and callable(confirm) else [])
 
     points = _candidate_points(minimap["markers"], viewport.get("remembered_buildings") or (), camera)
     candidates = []
-    for pos, candidate in points[:_MAX_CANDIDATES]:
+    for pos, candidate in points:
         candidate["screen_position"] = {"x": pos[0] - camera["x"], "y": pos[1] - camera["y"]}
         candidate["world_position"] = {"x": pos[0], "y": pos[1]}
         candidate["terrain_observation"] = _terrain_at(cells, pos)
-        if candidate["terrain_observation"] == "explored_fog" and samples:
-            match = _match_region(rgb, frame_width, camera, _sample_points(pos, candidate, minimap),
+        candidate["type_status"] = "unknown"
+        if samples and candidate["terrain_observation"] != "currently_visible":
+            match = _match_region(rgb, frame_width, camera, _sample_points(pos, candidate, minimap, cells),
                                   samples, viewport, cells)
             if match:
+                candidate["type_status"] = "visual_match"
                 candidate["visual_match"], (wx, wy) = match
                 candidate["matched_screen_position"] = {"x": wx - camera["x"], "y": wy - camera["y"]}
         candidates.append(candidate)
 
     if callable(confirm):
-        if not _current(confirm):
+        if not _current(confirm) or viewport.get("camera") != camera:
             return {"status": "unavailable", "reason": "viewport_changed_during_read"}
         if store is not None and store_status == "available" and learned:
             try:
@@ -335,5 +359,5 @@ def inspect_viewport(rgb, frame_width, frame_height, minimap, viewport):
             except sqlite3.Error:
                 store_status = "unavailable"
     return {"status": "observed", "camera": dict(camera), "source": "player_visible_viewport",
-            "raster": raster, "candidates": candidates, "candidate_count": len(points),
-            "candidates_truncated": len(candidates) < len(points), "appearance_store_status": store_status}
+            "candidates": candidates, "candidate_count": len(candidates),
+            "candidates_truncated": False, "appearance_store_status": store_status}

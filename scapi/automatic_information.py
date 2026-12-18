@@ -15,6 +15,7 @@ from .panel_knowledge import normalize_building_footprint
 from .stage4 import SPELL_VISIBLE_STATES
 from .observation_delivery import ObservationDelivery, position_patch
 from .observation_schedule import ObservationSchedule, later_tick
+from .high_speed import add_fighter_trends
 from .terrain_reference import build_screen_terrain
 
 
@@ -150,6 +151,55 @@ class DeliveryOutbox:
             PRIMARY KEY(profile,identity))''')
         self.reference_knowledge = None
         db.commit()
+        self._legacy_notes_through = self._retire_legacy_note_batches()
+
+    @staticmethod
+    def _without_automatic_notes(message, effects):
+        """Project Host replay snapshots and ACK masks onto the same wire indexes."""
+        records = message.get('records')
+        if message.get('type') != 'information' or not isinstance(records, list):
+            return message, effects
+        omitted = {i for i, row in enumerate(records)
+                   if isinstance(row, dict) and row.get('source') == 'experience'}
+        if not omitted:
+            return message, effects
+        public = effects.get('public_results')
+        if public:
+            if (len(public) != len(records) or
+                    any(item.get('op') != row.get('source') for item, row in zip(public, records))):
+                raise ValueError('automatic experience delivery effects are not aligned')
+            effects = dict(effects, public_results=[r for i, r in enumerate(public) if i not in omitted])
+        return dict(message, records=[r for i, r in enumerate(records) if i not in omitted]), effects
+
+    def _retire_legacy_note_batches(self):
+        """Only retire unsent, note-only rows. Never synthesize a receipt."""
+        after = through = 0
+        with self.db:
+            while True:
+                rows = self.db.execute(
+                    "SELECT id,message,effects FROM automatic_delivery_v1 "
+                    "WHERE profile=? AND processed=0 AND received=0 AND id>? "
+                    "ORDER BY id LIMIT ?", (self.profile, after, PAGE_ROWS))
+                retired = []
+                count = 0
+                for after, raw, effects in rows:
+                    count += 1
+                    message = json.loads(raw)
+                    projected, _ = self._without_automatic_notes(message, {})
+                    if projected is message:
+                        continue
+                    if projected['records']:
+                        through = after
+                    else:
+                        _, remaining = self._without_automatic_notes(message, json.loads(effects))
+                        if set(remaining) - {'public_results', 'suppression_reason', 'suppressed_completed_panels'}:
+                            raise ValueError('unexpected effects on automatic experience batch')
+                        retired.append((self.profile, after))
+                if retired:
+                    self.db.executemany('UPDATE automatic_delivery_v1 SET processed=1 '
+                                        'WHERE profile=? AND id=? AND received=0 AND processed=0', retired)
+                if count < PAGE_ROWS:
+                    return through
 
     def cursor(self, source):
         row = self.db.execute('SELECT value FROM automatic_cursor_v1 WHERE profile=? AND source=?',
@@ -164,6 +214,7 @@ class DeliveryOutbox:
                                 (self.profile,key,_json(value)))
 
     def enqueue(self, message, effects=None, advances=None, handoff_receipts=None):
+        message, effects = self._without_automatic_notes(message, effects or {})
         receipts=[str(value) for value in (handoff_receipts or [])]
         reference_ack_ids=[item['identity'] for record in message.get('records',[])
                            if isinstance(record,dict)
@@ -318,7 +369,15 @@ class DeliveryOutbox:
     def pending(self):
         rows = self.db.execute('SELECT id,message,effects,received FROM automatic_delivery_v1 '
                               'WHERE profile=? AND processed=0 ORDER BY id LIMIT ?', (self.profile,PAGE_ROWS))
-        return [(str(row[0]), json.loads(row[1]), json.loads(row[2]), bool(row[3])) for row in rows]
+        result = []
+        for identifier, raw, raw_effects, received in rows:
+            message, effects = json.loads(raw), json.loads(raw_effects)
+            # An accepted row already has its original receipt and filtered
+            # effects. Host finishes it locally, without resending the message.
+            if not received and identifier <= self._legacy_notes_through:
+                message, effects = self._without_automatic_notes(message, effects)
+            result.append((str(identifier), message, effects, bool(received)))
+        return result
 
     def has_pending(self):
         return self.db.execute('SELECT 1 FROM automatic_delivery_v1 WHERE profile=? AND processed=0 LIMIT 1',
@@ -344,12 +403,14 @@ class DeliveryOutbox:
 
     def has_pending_non_learning(self, *, for_world_scan=False):
         """Only ordinary sampling can look past movement or journal backpressure."""
-        rows = self.db.execute('SELECT message FROM automatic_delivery_v1 '
+        rows = self.db.execute('SELECT id,message FROM automatic_delivery_v1 '
                                'WHERE profile=? AND processed=0 ORDER BY id',
                                (self.profile,))
-        for (raw,) in rows:
+        for identifier, raw in rows:
             try:
                 message = json.loads(raw)
+                if identifier <= self._legacy_notes_through and isinstance(message, dict):
+                    message, _ = self._without_automatic_notes(message, {})
             except (TypeError, ValueError):
                 return True
             if self._is_learning_only_message(message):
@@ -387,6 +448,20 @@ class DeliveryOutbox:
             args.append(phase)
         return self.db.execute(sql+' LIMIT 1',args).fetchone() is not None
 
+    @staticmethod
+    def _retire_isolated_unlocks(db, profile):
+        """Do not replay pre-upgrade gameplay Tips in an isolated session."""
+        if db is None or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='automatic_delivery_v1'").fetchone():
+            return
+        # Same internal disposition as a suppressed observation. Leave the
+        # original payload, real receipts and the separate startup phase alone.
+        with db:
+            db.execute("""UPDATE automatic_delivery_v1 SET processed=1
+                WHERE profile=? AND processed=0 AND received=0
+                AND json_extract(message,'$.type')='tips'
+                AND json_extract(message,'$.phase')='unlocked'""", (profile,))
+
     def receive(self, identifier, omitted_records=None):
         if not isinstance(identifier, str) or not identifier.isdecimal():
             raise ValueError('matching internal delivery receipt required')
@@ -412,8 +487,12 @@ class DeliveryOutbox:
             if effects.get('omitted_records',[])!=mask:
                 raise ValueError('receipt omission mask differs from durable receipt')
             return effects,bool(row[1])
+        if mask or int(identifier) <= self._legacy_notes_through:
+            # Validate the mask against exactly what pending() handed to the
+            # transport. The original legacy message stays intact until ACK.
+            message, effects = self._without_automatic_notes(json.loads(row[2]), effects)
         if mask:
-            records=json.loads(row[2]).get('records',[])
+            records=message.get('records',[])
             public=effects.get('public_results',[])
             if len(public)!=len(records):
                 raise ValueError('receipt effects do not match original information records')
@@ -450,8 +529,6 @@ class AutomaticInformation:
         self.runtime, self.outbox, self.publish = runtime, outbox, publish
         self.schedule = self.delivery = None
         self.last = {}
-        self.selectors = []
-        self.seen_selectors = set()
         self.next_due = 0.0
         self.period = 0.5  # replaced by the actual native basic-view wait
         self.calm_period = 0.0  # >0 enables calm-vs-combat continuous scan pacing
@@ -504,6 +581,7 @@ class AutomaticInformation:
         self.feedback_revision = 0
         self._enemy_frame = {}
         self._enemy_frame_scope = None
+        self._interceptor_frame = None
         self.last_step = None
         self.last_preview = None
         self._pending_footprint = None
@@ -615,6 +693,7 @@ class AutomaticInformation:
         status = view.get('status')
         if status == 'outcome_unknown':
             self._enemy_frame.clear()
+            self._interceptor_frame = None
             raise RuntimeError('automatic observation outcome unknown; no mailbox retry')
         tick = view.get('observed_tick_ms')
         after = status == 'observed' and later_tick(tick, finished)
@@ -622,6 +701,7 @@ class AutomaticInformation:
             # Retry only a definite budget reply, in the ordinary worker.
             self.schedule.view_at = 0.0
             self._enemy_frame.clear()
+            self._interceptor_frame = None
         else:
             records = []
             self._record(records, 'observe_view', view, units_only=True)
@@ -682,6 +762,7 @@ class AutomaticInformation:
         if state.get('epoch') != api._epoch or not self.schedule.can_sample:
             self.schedule.can_sample = False
             self._enemy_frame.clear()
+            self._interceptor_frame = None
             self._harvest_pending = False
         elif self.last_own is not None:
             stamp = self._harvest_stamp(api)
@@ -821,6 +902,24 @@ class AutomaticInformation:
         angle = math.degrees(math.atan2(dy, dx))
         return COMPASS_8[int((angle + 22.5) // 45) % 8]
 
+    def _attach_fighter_trends(self, api, view, tick):
+        # A match is between consecutive lawful samples, not the inferred
+        # positions of a squadron. Never connect separate camera shots.
+        previous, self._interceptor_frame = self._interceptor_frame, None
+        sample = getattr(api, '_interceptor_sample', None)
+        groups = view.get('interceptors')
+        if (not groups or not isinstance(sample, tuple) or sample[0] is not groups
+                or self._control_paused(self.last_control) or self._control_paused(self._last_menu_status)):
+            return
+        api._interceptor_sample = None
+        _,camera,points = sample
+        self._interceptor_frame = (camera, tick, points)
+        if previous is None or previous[0] != camera or not later_tick(tick,previous[1]):
+            return
+        if self.delivery is not None and 'observe_view' in self.delivery.needs_snapshot:
+            return
+        add_fighter_trends(groups, previous[2], points, self._compass)
+
     def _attach_enemy_motion(self, view):
         """Pure two-frame enemy motion; no engine velocity or fog extrapolation."""
         api = getattr(self.runtime, 'api', None)
@@ -829,13 +928,16 @@ class AutomaticInformation:
         if scope != self._enemy_frame_scope:
             self._enemy_frame_scope = scope
             self._enemy_frame = {}
+            self._interceptor_frame = None
         live = (isinstance(view, dict) and view.get('status') == 'observed'
                 and view.get('temporal') != 'last_observed_not_current'
                 and view.get('session_changed') is not True and view.get('active') is not False)
         tick = view.get('observed_tick_ms') if isinstance(view, dict) else None
         if not live or type(tick) is not int:
             self._enemy_frame = {}
+            self._interceptor_frame = None
             return view
+        self._attach_fighter_trends(api, view, tick)
         units = view.get('units')
         rows = units.values() if isinstance(units, dict) else units if isinstance(units, list) else ()
         previous = self._enemy_frame
@@ -870,37 +972,13 @@ class AutomaticInformation:
         self._enemy_frame = current
         return view
 
-    @staticmethod
-    def _role_experiences(rt):
-        stores = getattr(rt, 'role_experiences', None)
-        return stores if isinstance(stores, dict) and stores else {}
-
+    # Beta 5 Host still calls these hooks after successful writes. Notebook
+    # content is available only through explicit role requests.
     def remember_authoring(self, result):
-        if isinstance(result, dict) and result.get('entry_id'):
-            self.selectors.append(({'entry_id': result['entry_id']}, None))
+        pass
 
     def remember_experience(self, result, role=None):
-        """Queue one authored entry page for the role that actually wrote it."""
-        if (not isinstance(result, dict) or not result.get('entry_id')
-                or result.get('written') is not True):
-            return
-        stores = self._role_experiences(self.runtime)
-        selector = {'entry_id': result['entry_id']}
-        if role is not None and stores and role in stores:
-            self.selectors.append((selector, None, role))
-        else:
-            # Standalone single-store sessions keep their existing selector and
-            # automatic delivery behavior.
-            self.selectors.append((selector, None))
-
-    def _queue_keyword_selector(self, name):
-        """Queue observed public names for the configured role notebooks."""
-        stores = self._role_experiences(self.runtime)
-        if stores:
-            for role in sorted(stores):
-                self.selectors.append(({'keyword': name}, None, role))
-        else:
-            self.selectors.append(({'keyword': name}, None))
+        pass
 
     def remember_target(self, result):
         if result.get('status') == 'target_required':
@@ -1091,6 +1169,7 @@ class AutomaticInformation:
         self.control_unavailable = False
         self.last_control = control
         if self._control_paused(control):
+            self._interceptor_frame = None
             self._own_stationary_last_tick_ms = None
         self._record(records, 'state', control)
 
@@ -1297,18 +1376,16 @@ class AutomaticInformation:
             self._track_own_stationary(clean)
             self._project_own_stationary('own_units',clean)
             self._record_owned_roster(records,clean)
-            rows=clean.get('units',[])
-            for row in rows if isinstance(rows,list) else rows.values():
-                name=row.get('name')
-                if isinstance(name,str) and name and name not in self.seen_selectors:
-                    self.seen_selectors.add(name);self._queue_keyword_selector(name)
             return
         self._cache_feedback(source, clean)
         if source=='menu_status' and isinstance(clean,dict):
             self._last_menu_status=deepcopy(clean)
             if self._control_paused(clean):
+                self._interceptor_frame=None
                 self._own_stationary_last_tick_ms=None
         if source=='session':
+            if clean.get('session_changed') is True or clean.get('active') is False:
+                self._interceptor_frame = None
             self.last_session=deepcopy(clean)
             self._note_own_stationary_scope()
             if clean.get('session_changed') is True:
@@ -1391,15 +1468,6 @@ class AutomaticInformation:
                 if source in ('current_selection','command_card'):
                     records[-1]['feedback_revision'] = self.feedback_revision
                 self.last[stamp_key] = stamp
-        if source in ('selected_panel', 'own_units', 'current_selection', 'observe_view'):
-            rows = ([clean.get('panel', {})] if source == 'selected_panel' else
-                    clean.get('members' if source == 'current_selection' else 'units', []))
-            if isinstance(rows,dict):rows=rows.values()
-            for row in rows:
-                name = row.get('name')
-                if isinstance(name, str) and name and name not in self.seen_selectors:
-                    self.seen_selectors.add(name)
-                    self._queue_keyword_selector(name)
 
     def _completion_signature(self, source, result):
         if (source != 'selected_panel' or result.get('status') != 'observed'
@@ -2363,58 +2431,6 @@ class AutomaticInformation:
         # retain the pending kind for the normal next-period backoff.
         return bool(self.name_refresh) and progressed
 
-    def _drain_experience_selectors(self, rt, records):
-        """Drain local experience pages; never schedules a continuous world scan."""
-        role_stores = self._role_experiences(rt)
-        diagnosed = False
-        while self.selectors:
-            item = self.selectors.pop(0)
-            if len(item) == 3:
-                selector, cursor, role = item
-            else:
-                selector, cursor = item
-                role = None
-            if role is not None and role_stores:
-                store = role_stores.get(role)
-                if store is None:
-                    continue
-                exp = text_read(store.read, limit=PAGE_ROWS, cursor=cursor,
-                                author_role=role, **selector)
-                if isinstance(exp, dict):
-                    # Every entry already carries its role/scope; the page-level
-                    # marker lets role delivery keep other roles' claims separate.
-                    exp = dict(exp, author_role=role)
-            else:
-                store = getattr(rt, 'experience', None)
-                if store is None:
-                    continue
-                exp = text_read(store.read, limit=PAGE_ROWS, cursor=cursor, **selector)
-            if exp.get('status') != 'ok':
-                # Re-inserting the same cursor with has_more=True and an
-                # immediate next_due would busy-loop a corrupt/unavailable
-                # notebook at 100% CPU. Emit one diagnostic, advance past an
-                # explicit corrupt sequence, otherwise drop the selector.
-                if not diagnosed:
-                    self._record(records, 'experience', exp, append=True)
-                    diagnosed = True
-                corrupt = exp.get('corrupt_sequence')
-                if (type(corrupt) is int and corrupt >= 0
-                        and (cursor is None or corrupt > cursor)):
-                    self.selectors.insert(0, (selector, corrupt, role)
-                                          if role is not None else
-                                          (selector, corrupt))
-                continue
-            if exp.get('has_more'):
-                self.selectors.insert(0, (selector, exp['next_cursor'], role)
-                                      if role is not None else
-                                      (selector, exp['next_cursor']))
-            if exp.get('entries'):
-                self._record(records, 'experience', exp, append=True)
-                break
-            if exp.get('has_more'):
-                break
-        return bool(self.selectors)
-
     def _scan(self, *, force=False):
         now = time.monotonic()
         if not force and now < self.next_due:
@@ -2471,15 +2487,11 @@ class AutomaticInformation:
             if not need_continuous:
                 if skipped_page and page.get('has_more'):
                     self.next_due = now
-                more_local = False
                 if self.name_refresh:
-                    more_local = self._drain_name_refresh(api, records, advances) or more_local
+                    more_names = self._drain_name_refresh(api, records, advances)
                     yield 'remembered_building_kind'
-                if self.selectors:
-                    more_local = self._drain_experience_selectors(rt, records) or more_local
-                    yield 'experience'
-                if more_local:
-                    self.next_due = now
+                    if more_names:
+                        self.next_due = now
                 self._record_learned_capabilities(records, api)
                 if records:
                     self.publish(records, advances=advances)
@@ -2630,12 +2642,6 @@ class AutomaticInformation:
             self._record(records,'list_saves',{'status':'observed','saves':[]},key=save_source,update='upsert')
         if page.get('has_more') or memory.get('has_more') or names_more or len(save_rows)==PAGE_ROWS:
             self.next_due = now
-        # Stored claims remain author-authored. Selection of relevant history is
-        # automatic and one page per cycle; a cursor never reaches the Agent.
-        if self.selectors:
-            if self._drain_experience_selectors(rt, records):
-                self.next_due = now
-            yield 'experience'
         if records:
             self.publish(records, advances=advances)
         elif advances:

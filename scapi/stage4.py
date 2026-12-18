@@ -119,12 +119,15 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
     if s['panel_owned']:
         if (incomplete_building or s.get('panel_visual',0)&0x10000 or
                 status_text in ('Unpowered','Disabled') or
-                PanelKnowledge.temporary_card(kind,card)):
+                PanelKnowledge.temporary_card(kind,card,work_progress=work_progress)):
             # Keep the live UI visible without replacing the normal capability
             # set, or promoting a disabled actor's empty card to full knowledge.
             panel['temporary_card']=True
             if card is not None:
                 panel['basic_commands']=card['basic_commands']
+                if not incomplete_building and status_text not in ('Unpowered','Disabled'):
+                    for field in ('production_options','research_options'):
+                        if card.get(field):panel[field]=card[field]
                 skills,_=knowledge.skills(kind,card['skills'],learn=False)
                 if skills:panel['skills']=skills
             complete=complete and owned_known and not incomplete_building
@@ -314,12 +317,17 @@ class Stage4(Actions):
             return {'status':'rejected','reason':'observation_changed_during_read'}
         self._sync_own_grades(own_grades)
         for kind,name in reused_names.items():self._knowledge.remember_name(kind,name)
-        units=[];learning_needed={};interceptors=[]
+        units=[];learning_needed={};interceptors=[];fighter_points={}
         for index,(fields,profiles,shielded,visual_bits,edges,assignment) in enumerate(classified):
             visual,x,y,relation,hp,shields,energy,flags,kind,owner,ground,air,armor,gweapon,aweapon,health,extra=fields[:17]
             if for_click and kind==85:continue
             relation_name={1:'own',2:'allied',3:'enemy',4:'neutral'}[relation]
+            if entity_identity:
+                native_flags=struct.unpack_from('<I',raw,index*(80 if terrain_extension else 68)+28)[0]
+                identity=native_flags>>5
             if kind==73 and not for_click:
+                if entity_identity and lifetime_identity:
+                    fighter_points[relation_name,owner,identity]=(x,y)
                 interceptors.append({'relation':relation_name,'screen_x':x-s['camera_x'],
                                      'screen_y':y-s['camera_y']})
                 continue
@@ -342,8 +350,6 @@ class Stage4(Actions):
                 if appearance:item['building_appearance']=appearance
             if kind!=LARVA_TYPE:item['position']={'x':x,'y':y}
             if entity_identity:
-                native_flags=struct.unpack_from('<I',raw,index*(80 if terrain_extension else 68)+28)[0]
-                identity=native_flags>>5
                 item['entity_token']=self._knowledge.token('entity',
                     f'lifetime:{identity}' if getattr(self._client,'protocol_version',0)>=25 else identity)
             if flags&16:item['rescuable']=True
@@ -386,6 +392,11 @@ class Stage4(Actions):
             result['interceptors']=interceptor_summary(interceptors,s)
             if result['interceptors'] is None:
                 return {'status':'rejected','reason':'observation_changed_during_read'}
+            # The automatic sampler consumes this once, only for this exact result.
+            # Neither the points nor their lifetime keys enter a serializable view.
+            camera=tuple(s[k] for k in ('camera_x','camera_y','camera_max_x','camera_max_y',
+                                       'width_tiles','height_tiles','tile_pointer')) if fighter_points else None
+            self._interceptor_sample=(result['interceptors'],camera,fighter_points) if fighter_points else None
         if effects is not None:result['visible_effects']=effects
         return result
 

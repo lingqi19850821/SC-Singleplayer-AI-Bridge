@@ -1,4 +1,6 @@
-"""Reduce already visible, launched fighters before producing any public rows."""
+"""Only aggregates of launched fighters belong in public observations."""
+
+from collections import Counter
 
 
 def interceptor_summary(visible, viewport):
@@ -17,10 +19,28 @@ def interceptor_summary(visible, viewport):
         line = y * 3 // height
         relation = row['relation']
         if relation not in groups:
-            groups[relation] = {'count': 0, 'cells': set()}
+            groups[relation] = {'count': 0, 'cell_counts': [0]*9}
         group = groups[relation]
         group['count'] += 1
-        group['cells'].add(1 + line * 3 + col)
+        group['cell_counts'][line*3+col] += 1
     for group in groups.values():
-        group['cells'] = sorted(group['cells'])
+        group['cells'] = [i for i,n in enumerate(group['cell_counts'],1) if n]
     return groups
+
+
+def add_fighter_trends(groups, previous, current, compass):
+    """One vote per moving fighter visible in both samples. Never report a track."""
+    votes = {}
+    for key,(x,y) in current.items():
+        if key not in previous:
+            continue
+        px,py = previous[key]
+        if (x,y) == (px,py):
+            continue
+        relation = key[0]
+        if relation not in votes:
+            votes[relation] = Counter()
+        votes[relation][compass(x-px,y-py)] += 1
+    for relation,counts in votes.items():
+        heading,n = counts.most_common(1)[0]
+        groups[relation]['trend'] = heading if n*2 > sum(counts.values()) else 'mixed'

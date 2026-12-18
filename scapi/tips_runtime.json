@@ -806,7 +806,7 @@
     {
       "id": "API-INTERCEPTORS",
       "source_ids": [],
-      "text": "You have seen launched Interceptors. The API cannot keep the agent up to date with individual flight positions. For each relation, interceptors gives the visible count and occupied 3x3 screen cells, numbered 1–3 across the top, 4–6 in the middle and 7–9 at the bottom. No hangar total is implied.",
+      "text": "Launched Interceptors indicate Carrier activity. The Carrier may be out of view. Per-fighter coordinates would flood updates and go stale too quickly for reliable individual targeting. For each relation, interceptors gives count, occupied 3x3 screen cells (1–3 top, 4–6 middle, 7–9 bottom), cell_counts in that order, and a recent group trend when observed. This does not identify a parent, target or hangar inventory.",
       "gate": "visible_signal",
       "source_kind": "api_guidance",
       "unit_names": [],

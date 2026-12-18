@@ -10,7 +10,8 @@ from .png import encode_rgb_png
 LOGICAL_WIDTH, LOGICAL_HEIGHT = 640, 480
 # The native minimap geometry publishes a logical HUD rectangle of at most 128².
 MAX_SIDE = 128
-MAX_MARKERS = 64
+# Disjoint displayed regions cannot outnumber their pixels.
+MAX_MARKERS = MAX_SIDE * MAX_SIDE
 GRID_CELL = 4
 
 
@@ -144,15 +145,19 @@ def _marker_palette(player_colors):
     return colors
 
 
-def _markers(colors, width, height, left, top, scale, palette):
+def _markers(colors, width, height, left, top, scale, palette, camera=None):
     candidates = []
     for color, points in _patches(colors, width, height):
         xs, ys = zip(*points)
         x0, y0, x1, y1 = min(xs), min(ys), max(xs) + 1, max(ys) + 1
+        if camera and (x1 * scale <= camera["x"] or y1 * scale <= camera["y"]
+                       or x0 * scale >= camera["x"] + camera["width"]
+                       or y0 * scale >= camera["y"] + camera["height"]):
+            continue
         salient = _marker_color(color)
         compact = x1 - x0 <= 8 and y1 - y0 <= 8
         known_color = palette is not None and color in palette
-        if not salient and not compact:
+        if not salient and not known_color and not compact:
             continue
         # The player's camera outline is a hollow, usually white rectangle.
         if (min(color) >= 176 and x1 - x0 >= 8 and y1 - y0 >= 6
@@ -181,7 +186,7 @@ def _markers(colors, width, height, left, top, scale, palette):
                   "surrounding_pixels": len(ring), "surrounding_dark_pixels": dark_ring}
         candidates.append((dark_ring / max(1, len(ring)), len(points), marker))
     candidates.sort(key=lambda p: (-p[0], -p[1], p[2]["pixel"]["y"], p[2]["pixel"]["x"]))
-    return [p[2] for p in candidates[:MAX_MARKERS]], len(candidates)
+    return [p[2] for p in candidates]
 
 
 def extract_minimap_display(rgb, width, height, geometry):
@@ -190,6 +195,10 @@ def extract_minimap_display(rgb, width, height, geometry):
     Pixel coordinates are absolute logical screen pixels. Bounds include left/top
     and exclude right/bottom. Markers are candidate color regions, not entities.
     """
+    return _extract_display(rgb, width, height, geometry)
+
+
+def _extract_display(rgb, width, height, geometry, camera=None):
     rect = _map_rect(geometry)
     if rect is None:
         return _unavailable("minimap_geometry_unavailable")
@@ -203,18 +212,22 @@ def extract_minimap_display(rgb, width, height, geometry):
                       for y in range(top, top + map_h))
     colors = _pixel_colors(pixels)
     scale = _world_scale(geometry, map_w, map_h)
+    if camera and scale is None:
+        return _unavailable("minimap_world_scale_unavailable")
     player_colors = geometry.get("player_colors")
     palette = _marker_palette(player_colors)
-    markers, total = _markers(colors, map_w, map_h, left, top, scale, palette)
-    png = encode_rgb_png(map_w, map_h, pixels)
+    markers = _markers(colors, map_w, map_h, left, top, scale, palette, camera)
     result = {"status": "observed", "source": "player_visible_minimap",
             "coordinate_space": "screen_integer_pixels",
             "map_image": {"left": left, "top": top, "width": map_w, "height": map_h},
             "world_pixels": {"width_px": map_w * scale, "height_px": map_h * scale} if scale else None,
-            "markers": markers, "marker_count": total, "markers_truncated": len(markers) < total,
-            "display_grid": _display_grid(colors, map_w, map_h),
-            "raster": {"width": map_w, "height": map_h, "encoding": "png_base64",
-                       "data": base64.b64encode(png).decode("ascii")}}
+            "markers": markers, "marker_count": len(markers), "markers_truncated": False}
+    if camera:
+        return result
+    result["display_grid"] = _display_grid(colors, map_w, map_h)
+    png = encode_rgb_png(map_w, map_h, pixels)
+    result["raster"] = {"width": map_w, "height": map_h, "encoding": "png_base64",
+                        "data": base64.b64encode(png).decode("ascii")}
     if palette is not None:
         result["player_colors"] = player_colors
     elif player_colors is not None:
@@ -237,6 +250,31 @@ def read_minimap_display(target, geometry, *, capture=None, viewport=None,
     game's corresponding color table immediately after capture. A table change
     makes the legend unavailable while leaving the captured pixels available.
     """
+    return _read_display(target, geometry, capture, viewport, confirm_player_colors)
+
+
+def read_viewport_candidates(target, geometry, *, capture=None, viewport=None,
+                             confirm_player_colors=None):
+    """Read only the operator's structured viewport clues from one authorized frame.
+
+    The viewport must include a camera and a confirm_current callback. Capture has
+    the same contract as read_minimap_display. This query encodes no images and
+    does not update stored appearances.
+    """
+    from .fog_appearance import _camera_for_frame, _current
+    if not isinstance(viewport, dict):
+        return _unavailable("viewport_geometry_unavailable")
+    camera = _camera_for_frame(viewport, LOGICAL_WIDTH, LOGICAL_HEIGHT)
+    if camera is None:
+        return _unavailable("viewport_geometry_unavailable")
+    camera = dict(camera)
+    confirm = viewport.get("confirm_current")
+    if not callable(confirm) or not _current(confirm):
+        return _unavailable("viewport_changed_during_read")
+    return _read_display(target, geometry, capture, viewport, confirm_player_colors, camera)
+
+
+def _read_display(target, geometry, capture, viewport, confirm_player_colors, camera=None):
     if _map_rect(geometry) is None:
         return _unavailable("minimap_geometry_unavailable")
     if not callable(capture):
@@ -259,8 +297,13 @@ def read_minimap_display(target, geometry, *, capture=None, viewport=None,
                 **geometry,
                 "player_colors": _unavailable("player_colors_changed_during_capture"),
             }
-    result = extract_minimap_display(frame.get("rgb"), frame.get("width"), frame.get("height"), geometry)
+    result = _extract_display(frame.get("rgb"), frame.get("width"), frame.get("height"), geometry, camera)
     if isinstance(viewport, dict) and result["status"] == "observed":
+        if camera:
+            from .fog_appearance import _inspect_candidates
+            if viewport.get("camera") != camera:
+                return _unavailable("viewport_changed_during_read")
+            return _inspect_candidates(frame["rgb"], frame["width"], camera, result, viewport)
         from .fog_appearance import inspect_viewport
         observed = inspect_viewport(frame["rgb"], frame["width"], frame["height"], result, viewport)
         if observed.get("reason") == "viewport_changed_during_read":

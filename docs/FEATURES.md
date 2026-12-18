@@ -50,7 +50,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 | Mode | Shared across missions | Kept isolated per episode | Typical use |
 | --- | --- | --- | --- |
-| `official_standard` | Verified static unit stats, weapons, skills, supply facts, building footprints, and cross-mission capability unions (marking options absent from the current mission card as `unavailable_in_current_mission`) | Current upgrade levels and mission-specific `build_options` | Playing through a multi-mission official campaign with an explicitly attached shared knowledge DB |
+| `official_standard` | Verified static unit stats, weapons, skills, supply facts, building footprints, and cross-mission capability unions (missing research and upgrade buttons remain unverified on current-mission rows, other absent options may be listed as `unavailable_in_current_mission`) | Current upgrade levels and mission-specific `build_options` | Playing through a multi-mission official campaign with an explicitly attached shared knowledge DB |
 | `isolated_scope` | Nothing (no shared DB attached) | All learned facts stay inside the single-episode database | Standalone single-map runs, testing, or strict zero-prior benchmarks |
 
 ### 3. Real UI Actions, Placement Previews & Spatial Memory
@@ -76,7 +76,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### Reading the Interceptor grid
 
-`interceptors` groups visible launched fighters by relation. For example, `{"enemy":{"count":4,"cells":[1,5,9]}}` means four enemy fighters occupy three cells of the current view. Each fighter counts once. Occupied cells are sorted and listed once. Fighters in the hangar are excluded.
+`interceptors` groups visible launched fighters by relation. For example, `{"enemy":{"count":4,"cells":[1,5,9],"cell_counts":[1,0,0,0,2,0,0,0,1],"trend":"W"}}` gives one fighter at top left, two in the center and one at bottom right. The recent majority heading was west. An automatic `trend` may also be `mixed` or absent when direction is unknown. Each fighter counts once. Occupied cells are sorted and listed once. Fighters in the hangar are excluded.
 
 ```text
 1  2  3
@@ -99,10 +99,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. Native Bridge Safety, Lifecycle & Verified Unload
 
 - **Game path.** Select the original 1.05 x86 `StarCraft.exe` again after moving it. An explicit path takes precedence over `SCAPI_GAME_EXE`, then `D:/Starcraft/starcraft.exe`. `scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` is true. `inspect_game_install(...).version_matches` is advisory.
-- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v66 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
-- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v66 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
+- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v67 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
+- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v67 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
 - **Menus and exit.** `Lifecycle` checks ownership and pending actions, with a 334 ms menu interval and a 300-second save cooldown. Respect a player pause. If the cursor watcher starts, it attempts one Windows `SPI_SETCURSORS` reset when the game process exits.
-- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v66 and previous v49 and v51–v65 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
+- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v67 and previous v49 and v51–v66 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
 - **License.** Project code is AGPL-3.0-only. See [NOTICE.md](../NOTICE.md).
 
 ---
@@ -147,7 +147,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 | 模式 | 跨关卡共享内容 | 单局独立隔离内容 | 适用场景 |
 | --- | --- | --- | --- |
-| `official_standard` | 经校验的单位静态属性、武器、技能、人口占用、建筑占地，以及跨关合并的单位能力（当前关卡面板未开放的项会标为 `unavailable_in_current_mission`） | 当前升级等级与本关专属 `build_options` | 挂载共享知识库连续攻关官方标准战役 |
+| `official_standard` | 经校验的单位静态属性、武器、技能、人口占用、建筑占地，以及跨关合并的单位能力（研究和升级按钮消失不能证明本关禁用，本关未确认的历史研究项列在 `unverified_in_current_mission`，其他缺项仍可标为 `unavailable_in_current_mission`） | 当前升级等级与本关专属 `build_options` | 挂载共享知识库连续攻关官方标准战役 |
 | `isolated_scope` | 无（不挂载任何跨局共享库） | 全部学习记录仅保存在当局数据库内 | 单图独立测试、基准评估或严格零先验实验 |
 
 ### 3. 真实界面操作、建造预览与空间记忆
@@ -173,7 +173,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### 舰载机九宫格读法
 
-`interceptors` 按阵营关系汇总屏内可见且已出击的舰载机。例如 `{"enemy":{"count":4,"cells":[1,5,9]}}` 表示当前画面有 4 架敌方舰载机，分布在 3 个格子里。同格多架全部计数，格号升序去重。机库内的舰载机不计入。
+`interceptors` 按阵营关系汇总屏内可见且已出击的舰载机。例如 `{"enemy":{"count":4,"cells":[1,5,9],"cell_counts":[1,0,0,0,2,0,0,0,1],"trend":"W"}}` 表示左上 1 架、中央 2 架、右下 1 架。近期连续可见且有位移的舰载机中过半向西。自动观察中没有多数方向时标 `mixed`，无法判断方向时省略 `trend`。同格多架全部计数，格号升序去重。机库内的舰载机不计入。
 
 ```text
 1  2  3
@@ -196,10 +196,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生桥接安全、生命周期与无损卸载还原
 
 - **游戏路径。** 移动游戏后，重新选择原版 1.05 x86 的 `StarCraft.exe`。优先使用显式路径，其次为 `SCAPI_GAME_EXE`，最后回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 为真。`inspect_game_install(...).version_matches` 只作提示。
-- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v66 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v66 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
+- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v67 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v67 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
 - **菜单与退出。** `Lifecycle` 核对会话归属和待处理动作，菜单操作间隔 334 毫秒，存档冷却 300 秒。须尊重玩家暂停。若光标监视器启动成功，游戏进程退出时会尝试一次 Windows `SPI_SETCURSORS` 重置。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v66 以及早期的 v49、v51–v65 候选。v50 / ABI 28 诊断版不在验证范围内。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v67 以及早期的 v49、v51–v66 候选。v50 / ABI 28 诊断版不在验证范围内。
 - **许可。** 项目代码采用 AGPL-3.0-only。详见 [NOTICE.md](../NOTICE.md)。
 
 ---
@@ -244,7 +244,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 | 模式 | 跨關卡共用內容 | 單局獨立隔離內容 | 適用情境 |
 | --- | --- | --- | --- |
-| `official_standard` | 經核驗的單位靜態屬性、武器、技能、人口佔用、建築佔地，以及跨關合併的單位能力（目前關卡面板未開放的項目會標為 `unavailable_in_current_mission`） | 目前升級等級與本關專屬 `build_options` | 掛載共用知識庫連續攻關官方標準戰役 |
+| `official_standard` | 經核驗的單位靜態屬性、武器、技能、人口佔用、建築佔地，以及跨關合併的單位能力（研究與升級按鈕消失不能證明本關禁用，本關未確認的歷史研究項目列在 `unverified_in_current_mission`，其他缺項仍可標為 `unavailable_in_current_mission`） | 目前升級等級與本關專屬 `build_options` | 掛載共用知識庫連續攻關官方標準戰役 |
 | `isolated_scope` | 無（不掛載任何跨局共用庫） | 全部學習記錄僅保存在當局資料庫內 | 單圖獨立測試、基準評估或嚴格零先驗實驗 |
 
 ### 3. 真實介面操作、建造預覽與空間記憶
@@ -270,7 +270,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### 艦載機九宮格讀法
 
-`interceptors` 按陣營關係彙整畫面內可見且已出擊的艦載機。例如 `{"enemy":{"count":4,"cells":[1,5,9]}}` 表示目前畫面有 4 架敵方艦載機，分布在 3 個格子裡。同格多架全部計數，格號升冪排列並去除重複。機庫內的艦載機不計入。
+`interceptors` 按陣營關係彙整畫面內可見且已出擊的艦載機。例如 `{"enemy":{"count":4,"cells":[1,5,9],"cell_counts":[1,0,0,0,2,0,0,0,1],"trend":"W"}}` 表示左上 1 架、中央 2 架、右下 1 架。近期連續可見且有位移的艦載機中過半向西。自動觀察中沒有多數方向時標 `mixed`，無法判斷方向時省略 `trend`。同格多架全部計數，格號升冪排列並去除重複。機庫內的艦載機不計入。
 
 ```text
 1  2  3
@@ -293,8 +293,8 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生橋接安全、生命週期與無損卸載還原
 
 - **遊戲路徑。** 移動遊戲後，重新選取原版 1.05 x86 的 `StarCraft.exe`。優先使用明確指定的路徑，其次為 `SCAPI_GAME_EXE`，最後回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 為真。`inspect_game_install(...).version_matches` 僅作提示。
-- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v66 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v66 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
+- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v67 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v67 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
 - **選單與退出。** `Lifecycle` 核對工作階段歸屬和待處理動作，選單操作間隔 334 毫秒，存檔冷卻 300 秒。須尊重玩家暫停。若游標監視器啟動成功，遊戲程序結束時會嘗試一次 Windows `SPI_SETCURSORS` 重設。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v66 及早期的 v49、v51–v65 候選。v50 / ABI 28 診斷版不在驗證範圍內。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v67 及早期的 v49、v51–v66 候選。v50 / ABI 28 診斷版不在驗證範圍內。
 - **授權。** 專案程式碼採用 AGPL-3.0-only。詳見 [NOTICE.md](../NOTICE.md)。

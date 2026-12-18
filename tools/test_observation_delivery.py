@@ -141,6 +141,59 @@ class TestDelivery(unittest.TestCase):
         self.assertEqual(self.records[-1]['feedback_revision'],1)
         self.assertEqual(self.records[-1]['source'],'current_selection')
 
+    def test_fighter_redistribution_uses_normal_position_clock_and_event_barrier(self):
+        def sample(tick,left):
+            groups={} if not left else {'enemy':{'count':8,'cells':[5,6],
+                'cell_counts':[0,0,0,0,left,8-left,0,0,0]}}
+            return self.sample(tick,[],result=dict(status='observed',observed_tick_ms=tick,
+                units=[],interceptors=groups,terrain={'entity_identity':'scope_salted_entity_token'}))
+        self.assertTrue(sample(100,7))
+        self.acknowledge()
+        self.assertFalse(sample(110,4))
+        self.assertFalse(sample(130,1))
+        self.assertEqual(len(self.records),1)
+        self.auto.publish([dict(source='events',update='append',result={
+            'events':[{'kind':'own_under_attack','sequence':1}]})])
+        self.assertEqual([r['source'] for r in self.records],['observe_view','observe_view','events'])
+        self.acknowledge()
+        self.assertEqual(self.confirmed['observe_view']['interceptors']['enemy']['cell_counts'][4:6],[1,7])
+        self.assertTrue(sample(150,0))
+        self.acknowledge()
+        self.assertEqual(self.confirmed['observe_view']['interceptors'],{})
+        self.assertTrue(sample(200,4))
+        self.acknowledge()
+
+    def test_fighter_heading_coalesces_but_count_and_visibility_are_durable(self):
+        def send(tick,total,heading=None):
+            group=dict(count=total,cells=[5],cell_counts=[0,0,0,0,total,0,0,0,0])
+            if heading:group['trend']=heading
+            return self.sample(tick,[],result=dict(status='observed',observed_tick_ms=tick,
+                units=[],interceptors={'enemy':group},terrain={'entity_identity':'scope_salted_entity_token'}))
+        self.assertTrue(send(0,8))
+        for i in range(1,101):
+            self.assertFalse(send(i,8,'E' if i%2 else 'W'))
+        self.assertEqual(len(self.records),1)
+        self.acknowledge()
+        self.now=3
+        self.assertTrue(self.delivery.flush())
+        self.acknowledge()
+        self.assertEqual(self.confirmed['observe_view']['interceptors']['enemy']['trend'],'W')
+        self.assertTrue(send(3010,7,'E'))
+        self.acknowledge()
+        self.assertFalse(send(3020,7))
+        self.now=6
+        self.delivery.flush()
+        self.acknowledge()
+        self.assertNotIn('trend',self.confirmed['observe_view']['interceptors']['enemy'])
+        self.fail_write=True
+        with self.assertRaises(OSError):
+            send(6010,6)
+        self.fail_write=False
+        self.assertTrue(send(6020,6))
+        self.assertEqual(self.records[-1]['update'],'replace')
+        self.acknowledge()
+        self.assertEqual(self.confirmed['observe_view']['interceptors']['enemy']['count'],6)
+
     def test_long_ack_freezes_wire_not_observation_and_preserves_last_motion(self):
         self.sample(0,[unit()])
         original = self.outbox.pending()

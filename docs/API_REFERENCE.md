@@ -1,6 +1,6 @@
 # Python Interface Reference
 
-This reference covers the **v66 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
+This reference covers the **v67 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
 
 | Caller | Entry point and scope |
 | --- | --- |
@@ -245,7 +245,7 @@ remember_authoring(self, result)
 remember_experience(self, result, role=None)
 ```
 
-Queue one authored entry page for the role that actually wrote it.
+Both authoring hooks accept calls from older hosts and do nothing. Retrieve role notes explicitly. Automatic information does not search notes by unit name or repeat an entry after a write.
 
 ```python
 remember_target(self, result)
@@ -704,7 +704,7 @@ Normalize a path for a case-insensitive identity comparison.
 inspect_game_install(executable: str | os.PathLike[str] | None=None) -> GameInstall
 ```
 
-Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v66 loader also supports a selected path.
+Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v67 loader also supports a selected path.
 
 ### GameInstall
 
@@ -759,13 +759,13 @@ depot: int
 
 [Source](../scapi/high_speed.py)
 
-Internal reduction of launched Interceptors already visible in the current camera. The public view omits individual fighter rows.
+Internal reduction of launched Interceptors already visible in the current camera. The public view omits individual fighter rows. Static reads return the grid alone. The automatic sampler uses one previous legal snapshot for the optional direction, discarding private matches on loss of continuity. Older bridges without stable identities still get counts.
 
 ```python
 interceptor_summary(visible, viewport)
 ```
 
-Group visible fighters by relation under `interceptors`. Each group has the total `count` and a sorted list of distinct occupied `cells`. Number the current camera’s 3 × 3 grid from left to right and top to bottom, from 1 to 9. An empty view returns `{}`. An out-of-view coordinate returns `None` and the caller rejects the inconsistent observation.
+Group visible fighters by relation under `interceptors`. Each group has the total `count`, a sorted list of distinct occupied `cells` and `cell_counts`, a nine-element array of nonnegative counts including zeros. The sum equals `count`. Number the current camera’s 3 × 3 grid from left to right and top to bottom, from 1 to 9. An empty view returns `{}`. An out-of-view coordinate returns `None` and the caller rejects the inconsistent observation.
 
 ## scapi.larva
 
@@ -885,6 +885,16 @@ It can also return a failure dictionary with a reason. Saved frames are
 outside this contract.
 
 When provided, `confirm_player_colors` checks the palette immediately after capture. A palette change invalidates the legend while leaving the captured pixels available.
+
+```python
+read_viewport_candidates(target, geometry, *, capture=None, viewport=None, confirm_player_colors=None)
+```
+
+This operator-only query uses the same capture contract with a verified world scale. Supply a `viewport` with `camera` and a `confirm_current` callback that checks the session, foreground ownership and camera before and after the read. The query uses a single frame, encodes no images and does not update the appearance store. A failed read returns `status="unavailable"` and a reason. A successful read with no clues returns `status="observed"` and an empty list.
+
+Both this result and the optional manual `viewport_appearance` include `camera`, `candidates`, `candidate_count`, `candidates_truncated` and `appearance_store_status`. Every displayed marker with a nonempty half-open intersection has a candidate, even in unknown terrain. `pixel` is the marker's minimap pixel. `world_bounds` describes its mapped area and `visible_bounds` the intersection. For a `minimap_region`, the world and screen positions use the region center when in view or the intersection center otherwise. Distinct markers can have the same projected position. A single connected color patch can cover multiple objects. Separate `last_seen_building` positions can share a patch or occur without a marker. They describe earlier observations.
+
+`terrain_observation` describes the reported point. Optional matching can use known explored fog elsewhere in the intersection when the center is unknown. `type_status="unknown"` leaves the clue unnamed. A unique allowed texture match adds `type_status="visual_match"`, `visual_match` and `matched_screen_position`. A resemblance provides no current unit token or action authority.
 
 ## scapi.nuclear_observation
 
@@ -1374,16 +1384,16 @@ Current mission permission wins; older learned lists remain historical.
 `@classmethod`
 
 ```python
-temporary_card(cls, kind, card)
+temporary_card(cls, kind, card, *, work_progress=None)
 ```
 
-Recognize transitional controls such as Unburrow, a lifted building’s Land command or a cancel-only submenu. Cancel Morph is the ordinary Egg card regardless of the hatching target.
+Recognize a card with visible work progress or a research or upgrade cancellation control, even when other buttons are still displayed. Unburrow, a lifted building’s Land command and cancel-only submenus are also temporary. Cancel Morph remains the ordinary Egg card regardless of the hatching target.
 
 ```python
 observe_unit_capabilities(self, kind, *, name=None, card=None, build_options=None, work_progress=None)
 ```
 
-Persist one current-mission capability card without transient flags.
+Persist a regular current-mission capability card without transient flags. A temporary observation leaves learned capabilities intact. A previously observed research or upgrade option remains in this mission’s learned set after its button disappears. Historical research options absent from this mission’s regular cards appear under `unverified_in_current_mission.research_options` on current-mission rows. The live card determines what is actionable now.
 
 ```python
 has_current_scope_unit_capabilities(self, kind)
@@ -1896,7 +1906,7 @@ Return current unit observations together with the viewport grid.
 Publishes both unit and terrain buffers in the same native request (introduced in protocol 17; current default is protocol 27).
 The default grid budget covers the complete native viewport without truncating cells; an explicit smaller budget is also accepted.
 
-The `interceptors` groups contain `count` and occupied `cells` in the current camera’s 3 × 3 grid. Scarabs use visible rows with `projectile="scarab"`. Neither kind requests learning. The matching bridge can also supply `larva_count` and `visible_effects`. See [campaign observations](API.md#campaign-observations).
+The `interceptors` groups contain `count`, occupied `cells`, and `cell_counts` for cells 1 through 9 in the current camera’s 3 × 3 grid. Automatic delivery can add `trend` (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW` or `mixed`) based on fighters seen moving in both consecutive valid views. Only a strict majority of the matched movements yields a heading. On first sight, after a gap or camera change, or without comparable motion, the field is absent. A heading describes recent movement only. No per-fighter track, parent identity or target is provided. Scarabs use visible rows with `projectile="scarab"`. Neither kind requests learning. The matching bridge can also supply `larva_count` and `visible_effects`. See [campaign observations](API.md#campaign-observations).
 
 ```python
 resource_sites(self, *, unit_budget, include_selected_amount=False)
@@ -2359,7 +2369,7 @@ close(self)
 reference_read(self, *, tip_id=None, query=None, cursor=None, limit=32)
 ```
 
-Only Tips already lawfully offered to this profile are readable.
+Read local offers and unit Tips acknowledged in the same shared knowledge store.
 
 ``query`` searches offered Tips only (never ``tips_reference_v1``
 rows that were not offered), case-insensitively. The complete query
@@ -2376,13 +2386,13 @@ Record scope provenance only; internal panel names grant no Tip gates.
 observe_button_names(self, names, *, source_ref)
 ```
 
-Trusted host hook for enabled button labels from the final delivered command card. After flushing the response, pass only the eligible labels actually delivered. Arbitrary input and unknown labels cannot unlock a Tip.
+Compatibility hook. Command card labels cannot trigger a unit Tip.
 
 ```python
 observe_public_names(self, names, *, source_ref)
 ```
 
-Trusted host hook for name fields in the final successful public result after flushing, including completion names without a public type ID. Retain the Tip gate and its provenance. Ignore internal panel names, Tip text, event free text, intermediate reads and inferred labels.
+Pass names from the final delivered public result. A unit Tip requires a newly learned type and a matching unit keyword. Prior partial or full knowledge prevents another automatic offer. Preserve the same profile when retrying an unacknowledged offer.
 
 ```python
 observe_view_signals(self, view, *, source_ref)
@@ -2394,7 +2404,7 @@ Use only an acknowledged public view to evaluate sighting-based Tips. A Carrier 
 pending(self, *, limit, text_budget_bytes, capabilities=(), startup_only=False)
 ```
 
-Budgeted offers. Only acknowledge after the response reaches the player.
+Budgeted offers. Only acknowledge after the response reaches the player. Isolated mode disables in-game Tips. Startup instructions are independent.
 
 capabilities must come from the host's actual lifecycle implementation;
 values are restart/objectives/save/load, not inferred from Tip text.
@@ -2617,7 +2627,7 @@ Package marker for trusted host, maintenance and diagnostic utilities. Gameplay 
 
 [Source](../tools/build_native.py)
 
-Offline native build utilities for the host. The default bridge uses v66 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
+Offline native build utilities for the host. The default bridge uses v67 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
 
 ```python
 wide_path_literal(path)
@@ -3008,7 +3018,7 @@ read(self, address, size)
 
 [Source](../tools/stage3_client.py)
 
-Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v66 / ABI 27.
+Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v67 / ABI 27.
 
 ```python
 resolve_target(target=None)
@@ -3056,7 +3066,7 @@ request(self, op, x=0, y=0, epoch=None, selection=None, timeout=5.0, *, x2=0, y2
 
 [Source](../tools/stage4_client.py)
 
-Intermediate transport for attention settings and the single event acknowledger. The v66 client inherits these methods.
+Intermediate transport for attention settings and the single event acknowledger. The v67 client inherits these methods.
 
 ### State
 
@@ -3084,7 +3094,7 @@ Explicit development value; this does not choose a production policy.
 
 [Source](../tools/stage4_event_collector.py)
 
-Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v66 / ABI 27. Only the designated acknowledger may advance the native cursor.
+Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v67 / ABI 27. Only the designated acknowledger may advance the native cursor.
 
 ```python
 record_hash(data)
@@ -3299,7 +3309,7 @@ the whole run.
 
 [Source](../tools/stage5_client.py)
 
-Default transport for v66 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
+Default transport for v67 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
 
 ### State
 

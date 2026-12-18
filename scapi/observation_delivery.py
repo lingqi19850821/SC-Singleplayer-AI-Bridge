@@ -13,15 +13,25 @@ _POSITION = re.compile(r'/units/entity:[0-9a-f]{16}/(?:(?:position|tile_position
                        r'|motion(?:/(?:dx|dy|dt_ms|dir))?)')
 
 
+# Only redistribution and heading can be folded. A relation appearing,
+# leaving or changing its visible total remains a delivery boundary.
+_FIGHTER = re.compile(r'/interceptors/(?:own|allied|enemy|neutral)/'
+                      r'(?:(?:cells|cell_counts)(?:/[0-8])?|trend)')
+
+
 def position_patch(record):
     if (not isinstance(record, dict) or record.get('update') != 'patch'
             or record.get('source') not in _UNIT_SOURCES):
         return False
     patch = record.get('result')
+    view = record['source'] == 'observe_view'
     return (isinstance(patch, dict) and set(patch) == {'set','remove'}
             and isinstance(patch['set'], dict) and isinstance(patch['remove'], list)
-            and all(key in _CLOCKS or _POSITION.fullmatch(key) for key in patch['set'])
-            and all(isinstance(key, str) and key.endswith('/motion') and _POSITION.fullmatch(key)
+            and all(isinstance(key,str) and (key in _CLOCKS or _POSITION.fullmatch(key)
+                                              or (view and _FIGHTER.fullmatch(key)))
+                    for key in patch['set'])
+            and all(isinstance(key,str) and ((key.endswith('/motion') and _POSITION.fullmatch(key))
+                                             or (view and key.endswith('/trend') and _FIGHTER.fullmatch(key)))
                     for key in patch['remove']))
 
 

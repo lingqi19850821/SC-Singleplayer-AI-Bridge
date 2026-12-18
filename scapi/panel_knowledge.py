@@ -1224,12 +1224,21 @@ class PanelKnowledge:
             for item in cls._card_commands(card))
 
     @classmethod
-    def temporary_card(cls,kind,card):
-        """Cancel is the ordinary owned Egg card, irrespective of its target."""
+    def temporary_card(cls,kind,card,*,work_progress=None):
+        """Separate an in-progress command card from the regular idle card."""
+        # Cancel is the normal owned Egg card, irrespective of its target.
         if not isinstance(card,dict) or kind==36:return False
+        # The progress bar is visible UI evidence. A busy Lair still offers
+        # Mutate into Hive even though its entire research row is hidden.
+        if work_progress is not None:return True
         if cls._card_is_airborne(card):return True
         commands=cls._card_commands(card)
         if any(item.get('name')=='Unburrow' for item in commands if isinstance(item,dict)):return True
+        # A capture can precede the first redraw of the progress bar.
+        for item in commands:
+            if cls._is_cancel_item(item):
+                label=item['name'].casefold()
+                if 'upgrade' in label or 'research' in label:return True
         return (bool(commands) and not card.get('production_options') and
                 not card.get('research_options') and
                 all(cls._is_cancel_item(item) for item in commands))
@@ -1251,6 +1260,7 @@ class PanelKnowledge:
     def observe_unit_capabilities(self,kind,*,name=None,card=None,build_options=None,
                                   work_progress=None):
         """Persist one current-mission capability card without transient flags."""
+        if self.temporary_card(kind,card,work_progress=work_progress):return None
         if isinstance(card,dict):
             production=self._merge_card_items(None,card.get('production_options'))
             research=self._merge_card_items(None,card.get('research_options'))
@@ -1266,7 +1276,6 @@ class PanelKnowledge:
         builds=(self._merge_build_options(None,build_options)
                 if isinstance(build_options,list) else None)
         if card is None and builds is None:return None
-        if self._card_is_airborne(card):return None
         if (isinstance(card,dict) and not production and not research
                 and not skills and not builds):
             all_commands=self._card_commands(card)
@@ -1395,7 +1404,9 @@ class PanelKnowledge:
         build_categories=('production_options','build_options')
         build_names=cls._capability_names(current.get('production_options')) | cls._capability_names(
             current.get('build_options'))
-        for key in ('production_options','research_options','skills','build_options'):
+        # One-shot technology buttons can disappear permanently after use.
+        # Missing research cannot establish a mission restriction.
+        for key in ('production_options','skills','build_options'):
             present=build_names if key in build_categories else cls._capability_names(current.get(key))
             missing=[item for item in historical.get(key,())
                      if isinstance(item,dict) and isinstance(item.get('name'),str)
@@ -1428,6 +1439,14 @@ class PanelKnowledge:
         unavailable=self._unavailable_options(values,hist_values)
         if unavailable:
             result['unavailable_in_current_mission']=unavailable
+        # Preserve the historical labels even when the first observation is
+        # from a loaded save. Never synthesize an enabled button or completion.
+        observed=self._capability_names(values['research_options'])
+        unverified=[item for item in hist_values['research_options']
+                    if isinstance(item,dict) and isinstance(item.get('name'),str)
+                    and item['name'] not in observed]
+        if unverified:
+            result['unverified_in_current_mission']={'research_options':unverified}
         return result
 
     def all_unit_capabilities(self):

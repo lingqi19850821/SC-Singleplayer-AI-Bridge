@@ -94,7 +94,8 @@ class CampaignDelivery(unittest.TestCase):
         self.relation = 3
         first = self.stage.observe_view(unit_budget=1)
         self.assertEqual(first['units'], [])
-        self.assertEqual(first['interceptors'], {'enemy': {'count': 1, 'cells': [1]}})
+        self.assertEqual(first['interceptors'], {'enemy': {'count': 1, 'cells': [1],
+                                                          'cell_counts': [1,0,0,0,0,0,0,0,0]}})
         self.x += 10
         self.assertEqual(first, self.stage.observe_view(unit_budget=1))
         self.rows[0] = (73, 2)
@@ -103,6 +104,13 @@ class CampaignDelivery(unittest.TestCase):
         self.assertEqual(len(own['units']), 5)
         self.assertNotIn('Type73', str(own))
         self.state['operation'] = 15
+        for carrier in (72,82):
+            set_kind(carrier)
+            observed=self.stage.observe_view(unit_budget=1)
+            self.assertEqual(observed['interceptors'],{})
+            self.assertEqual(observed['units'][0]['position'],{'x':self.x+1,'y':11})
+            self.assertEqual(observed['units'][0]['position_basis'],'unit_center')
+            self.assertIn('entity_token',observed['units'][0])
         set_kind(85)
         self.relation = 1
         one = self.stage.observe_view(unit_budget=1)['units'][0]
@@ -119,12 +127,72 @@ class CampaignDelivery(unittest.TestCase):
         rows += [dict(relation='own', screen_x=426, screen_y=298),
                  dict(relation='enemy', screen_x=213, screen_y=149)]
         result = interceptor_summary(rows, self.state)
-        self.assertEqual(result, {'own': {'count': 1, 'cells': [5]},
-                                  'enemy': {'count': 10, 'cells': list(range(1, 10))}})
+        self.assertEqual(result, {'own': {'count': 1, 'cells': [5], 'cell_counts': [0,0,0,0,1,0,0,0,0]},
+                                  'enemy': {'count': 10, 'cells': list(range(1, 10)),
+                                            'cell_counts': [2,1,1,1,1,1,1,1,1]}})
         self.assertEqual(result, interceptor_summary(reversed(rows), self.state))
         crowded = interceptor_summary([rows[0]] * 1700, self.state)
-        self.assertEqual(crowded, {'enemy': {'count': 1700, 'cells': [1]}})
+        self.assertEqual(crowded, {'enemy': {'count': 1700, 'cells': [1],
+                                                    'cell_counts': [1700]+[0]*8}})
         self.assertEqual(interceptor_summary([], self.state), {})
+
+    def test_same_coverage_does_not_hide_a_change_in_concentration(self):
+        for center in (7,4,1):
+            rows = [dict(relation='enemy',screen_x=x,screen_y=210)
+                    for x in [300]*center+[510]*(8-center)]
+            self.assertEqual(interceptor_summary(rows,self.state), {'enemy': {
+                'count':8, 'cells':[5,6], 'cell_counts':[0,0,0,0,center,8-center,0,0,0]}})
+
+    def test_group_heading_matches_only_consecutive_lawful_fighters(self):
+        self.state.update(operation=15)
+        self.table=[]
+        points=[]
+        def read(addr,size):
+            if addr==self.state['view_address']:
+                return b''.join(struct.pack('<Iii13IiiiI',193,x,y,rel,0,0,0,identity<<5,73,owner,
+                    0,0,0,0,0,0,0,x,y,1) for identity,x,y,rel,owner in points)
+            return self.read(addr,size)
+        self.stage._client.reader.read=read
+        def sample(tick,*rows):
+            points[:]=rows
+            self.state.update(executed_tick=tick,view_count=len(rows))
+            result=self.stage._observe_units(unit_budget=1700)
+            self.assertEqual(result['status'],'observed')
+            self.assertEqual(result['units'],[])
+            self.auto._record([], 'observe_view',result,units_only=True)
+            for group in result['interceptors'].values():
+                self.assertLessEqual(set(group),{'count','cells','cell_counts','trend'})
+            return result['interceptors']
+        def enemy(i,x):
+            return (i,x,150,3,1)
+        self.assertNotIn('trend',sample(0xfffffffe,enemy(1,100),enemy(2,200))['enemy'])
+        group=sample(12,enemy(2,120),enemy(1,180),enemy(3,240))['enemy']
+        self.assertEqual(group['trend'],'mixed')
+        group=sample(24,enemy(1,160),enemy(2,100),enemy(3,245),(4,125,201,1,0))
+        self.assertEqual(group['enemy']['trend'],'W')
+        self.assertNotIn('trend',group['own'])
+        self.assertEqual(sample(36,enemy(3,260),(4,130,198,1,0))['own']['trend'],'NE')
+        self.assertNotIn('trend',sample(40,enemy(5,280))['enemy'])
+        self.assertNotIn('trend',sample(40,enemy(5,300))['enemy'])
+        self.assertNotIn('trend',sample(28,enemy(5,280))['enemy'])
+        self.assertNotIn('trend',sample(50,(5,110,150,3,2))['enemy'])
+        self.assertNotIn('trend',sample(60,enemy(5,310))['enemy'])
+        self.assertEqual(sample(70),{})
+        self.assertNotIn('trend',sample(80,enemy(5,315))['enemy'])
+        self.auto._record([], 'observe_view',{'status':'rejected','reason':'busy'})
+        self.assertNotIn('trend',sample(90,enemy(5,330))['enemy'])
+        self.auto.runtime.run_ref='different'
+        self.assertNotIn('trend',sample(100,enemy(5,350))['enemy'])
+        self.assertEqual(sample(110,enemy(5,355))['enemy']['trend'],'E')
+        self.auto._record([], 'menu_status',{'status':'observed','paused':True})
+        self.assertNotIn('trend',sample(120,enemy(5,360))['enemy'])
+        self.auto._record([], 'menu_status',{'status':'observed','paused':False})
+        self.assertNotIn('trend',sample(130,enemy(5,366))['enemy'])
+        self.auto._record_control([],{'status':'observed','paused':True})
+        self.auto._record_control([],{'status':'observed','paused':False})
+        self.assertNotIn('trend',sample(140,enemy(5,371))['enemy'])
+        self.assertEqual(sample(150,enemy(5,380))['enemy']['trend'],'E')
+        self.assertNotIn('trend',sample(160,(5,395,150,2,1))['allied'])
 
     def test_grid_boundaries_and_nonstandard_viewport(self):
         # 640 x 448 is intentionally not divisible by three.
@@ -132,14 +200,15 @@ class CampaignDelivery(unittest.TestCase):
             return interceptor_summary([dict(relation='own', screen_x=x, screen_y=y)], self.state)
         for x, y, cell in [(213,149,1), (214,149,2), (426,150,5), (427,298,6),
                            (0,299,7), (639,447,9)]:
-            self.assertEqual(grid(x, y), {'own': {'count':1, 'cells':[cell]}})
+            self.assertEqual(grid(x, y), {'own': {'count':1, 'cells':[cell],
+                'cell_counts':[int(i==cell) for i in range(1,10)]}})
         for x, y in [(-1,0), (0,-1), (640,0), (0,448)]:
             self.assertIsNone(grid(x, y))
         self.state.update(camera_max_x=3072-600, camera_max_y=3072-360)
         self.assertEqual(grid(200,120)['own']['cells'], [5])
         self.assertEqual(grid(400,240)['own']['cells'], [9])
 
-    def test_viewport_grid_patches_ignore_motion_in_cell_and_clear_on_exit(self):
+    def test_fighter_trend_can_change_in_one_cell_without_streaming_positions(self):
         self.state.update(operation=15, camera_x=80, camera_y=64)
         self.table = []
         self.relation = 3
@@ -160,15 +229,23 @@ class CampaignDelivery(unittest.TestCase):
             self.assertEqual(result['status'], 'observed', result)
             self.auto._record(records, 'observe_view', result, units_only=True)
             return [r['result'] for r in records if r['source']=='observe_view']
-        self.assertEqual(sample()[0]['interceptors']['enemy'], {'count':1, 'cells':[1]})
+        self.assertEqual(sample()[0]['interceptors']['enemy'],
+                         {'count':1, 'cells':[1], 'cell_counts':[1]+[0]*8})
+        x, y = 160, 120
+        self.assertEqual(sample()[0]['set']['/interceptors/enemy/trend'], 'SE')
         x, y = 293, 213
-        self.assertEqual(sample(), [])
+        self.assertEqual(sample(), [])  # same cell and direction
+        x = 241
+        self.assertEqual(sample()[0]['set']['/interceptors/enemy/trend'], 'W')
+        self.assertIn('/interceptors/enemy/trend', sample()[0]['remove'])
         x, y = 294, 214
         self.assertEqual(sample()[0]['set']['/interceptors/enemy/cells/0'], 5)
         y = 363
         self.assertEqual(sample()[0]['set']['/interceptors/enemy/cells/0'], 8)
         self.state.update(camera_x=240, camera_y=300)
-        self.assertEqual(sample()[0]['set']['/interceptors/enemy/cells/0'], 1)
+        camera_patch = sample()[0]
+        self.assertEqual(camera_patch['set']['/interceptors/enemy/cells/0'], 1)
+        self.assertIn('/interceptors/enemy/trend',camera_patch['remove'])
         x = 239
         self.assertEqual(self.stage._observe_units(unit_budget=1),
                          {'status': 'rejected', 'reason': 'observation_changed_during_read'})
@@ -197,7 +274,10 @@ class CampaignDelivery(unittest.TestCase):
         self.assertEqual(offered(), [])
         entry = rt.tips.reference_read(tip_id='API-INTERCEPTORS')
         self.assertEqual(entry['status'], 'ok')
-        self.assertIn('3x3 screen cells', entry['entry']['text'])
+        tip = entry['entry']['text']
+        for part in ('3x3 screen cells','Carrier','out of view','cell_counts','trend','individual','flood'):
+            self.assertIn(part,tip)
+        self.assertNotRegex(tip.lower(),r'destroy|kill|die|must not|never attack')
 
     def test_temporary_card_facts_do_not_replace_regular_capabilities(self):
         remember = self.stage._knowledge.remember_public_reference = Mock(return_value=None)

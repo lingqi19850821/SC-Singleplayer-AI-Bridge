@@ -16,7 +16,7 @@ from .actions import SelectionTicket
 from .stage5 import ButtonTicket, TargetTicket, ProductionTicket, CargoTicket
 from .tips import TipsRuntime
 from .experience import AUTHOR_ROLES, ExperienceStore
-from .automatic_information import INFORMATION_OPS, text_read
+from .automatic_information import DeliveryOutbox, INFORMATION_OPS, text_read
 from .wire_identity import normalize_identity
 from tools.stage3_client import MailboxBusyError
 
@@ -324,6 +324,8 @@ class ReadyRuntime:
         binder=getattr(events,'bind_weapon_knowledge',None)
         if binder is not None:binder(api._knowledge)
         self.tips = TipsRuntime(api._knowledge, profile_id=self.profile_id)
+        if self.tips.isolated and initial:
+            DeliveryOutbox._retire_isolated_unlocks(getattr(self.lifecycle, 'db', None), self.profile_id)
         self.experience = ExperienceStore(api._knowledge, profile_id=self.profile_id)
         self.buttons.clear()
         self._startup_offered.clear()
@@ -715,16 +717,13 @@ class ReadyRuntime:
             return
         self._delivery_sequence += 1
         source = 'public:%s:%s:%d' % (self.run_ref, op, self._delivery_sequence)
-        names, button_names = [], []
+        names = []
         if op == 'selected_panel' and isinstance(result.get('panel'), dict):
             names.append(result['panel'].get('name'))
         field = {'observe_view':'units', 'own_units':'units', 'current_selection':'members'}.get(op)
         if field and isinstance(result.get(field), (list,dict)):
             rows=result[field].values() if isinstance(result[field],dict) else result[field]
             names += [row.get('name') for row in rows if isinstance(row, dict)]
-        if op == 'command_card' and isinstance(result.get('buttons'), list):
-            button_names = [row.get('name') for row in result['buttons']
-                            if isinstance(row, dict) and row.get('enabled') is True]
         if op == 'events' and isinstance(result.get('events'), list):
             for row in result['events']:
                 if not isinstance(row, dict):
@@ -733,12 +732,9 @@ class ReadyRuntime:
                 if key:
                     names.append(row.get(key))
         names = [name for name in names if isinstance(name, str) and name.strip()]
-        button_names = [name for name in button_names if isinstance(name, str) and name.strip()]
         if op == 'observe_view':
             self.tips.observe_view_signals(result, source_ref=source)
         if names:
             self.tips.observe_public_names(names, source_ref=source)
-        if button_names:
-            self.tips.observe_button_names(button_names, source_ref=source)
         if op == 'tips_pending' and status == 'ok':
             self.tips.acknowledge([item['id'] for item in result['items']])
