@@ -16,6 +16,22 @@ import sqlite3
 import threading
 import time
 
+from .player_slots import public_player_slot
+
+
+def _public_building(token, record):
+    # This stream contains only qualified enemy observations. Owner is
+    # captured at the sighting, never looked up again through fog.
+    row = {'record_token': 'building:' + token, 'relation': 'enemy',
+           'appearance_token': f"sprite:{record['visual']}",
+           'last_seen_position': {'x': record['x'], 'y': record['y']},
+           'last_seen_tick_ms': record['last_seen_tick_ms'],
+           'currently_observed': record['currently_observed']}
+    slot = public_player_slot(record.get('owner'))
+    if slot is not None:
+        row['player_slot'] = slot
+    return row
+
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
@@ -395,11 +411,7 @@ class BuildingMemory:
         result['next_cursor'] = self._cursor(offset) if offset < total else None
         for identity, record in candidates:
             token = hmac.new(salt.encode(), ('record:' + identity).encode(), hashlib.sha256).hexdigest()[:32]
-            row = {'record_token': 'building:' + token,
-                   'appearance_token': f"sprite:{record['visual']}",
-                   'last_seen_position': {'x': record['x'], 'y': record['y']},
-                   'last_seen_tick_ms': record['last_seen_tick_ms'],
-                   'currently_observed': record['currently_observed']}
+            row = _public_building(token, record)
             if name_for_kind is not None:
                 kind = record['kind']
                 if kind not in names:
@@ -508,11 +520,7 @@ class BuildingMemory:
         names = {}
         for sequence,identity,record in candidates:
             token = hmac.new(salt.encode(), ('record:' + identity).encode(), hashlib.sha256).hexdigest()[:32]
-            item = {'record_token':'building:' + token,
-                    'appearance_token':f"sprite:{record['visual']}",
-                    'last_seen_position':{'x':record['x'],'y':record['y']},
-                    'last_seen_tick_ms':record['last_seen_tick_ms'],
-                    'currently_observed':record['currently_observed']}
+            item = _public_building(token, record)
             if name_for_kind is not None:
                 kind = record['kind']
                 if kind not in names:

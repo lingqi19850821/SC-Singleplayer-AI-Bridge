@@ -96,6 +96,20 @@ static BYTE *stage5_own_carrier(BYTE *u,DWORD local) {
     for(i=0;i<cap;++i)if(*(WORD*)(carrier+0xb0+2*i)==encoded)return carrier;
     return NULL;
 }
+/* The 1.05 own census runs on the game thread. For a Nydus Canal only,
+   the never-loaded building uses the carrier word as a tagged peer identity.
+   A zero word on older bridges means unsupported, not a verified empty link.
+   The game sets both pointers during construction (43BF51/59), but entry
+   checks both completed bits (43DE84..43DE9E). No other owner is published. */
+#define S5_OWN_NYDUS_LINK 0x40000000u
+static DWORD stage5_own_nydus(BYTE *u,DWORD local) {
+    BYTE *peer=*(BYTE**)(u+0xd0);
+    if(!peer || peer==u || !(u[0xdc]&1u) || !u[0x4d] || *(LONG*)(u+8)<=0 ||
+       !stage5_own_entity(peer,local) || *(WORD*)(peer+0x64)!=134 ||
+       !(peer[0xdc]&1u) || !peer[0x4d] || *(LONG*)(peer+8)<=0 ||
+       *(BYTE**)(peer+0xd0)!=u)return S5_OWN_NYDUS_LINK;
+    return S5_OWN_NYDUS_LINK|stage5_own_identity(peer);
+}
 static int stage5_mission_item(DWORD type) {
     /* Target name table: Uraj/Khalis crystals, Flag through Khaydarin Crystal.
        The mineral chunks and the six gas pickups begin at 220. */
@@ -202,6 +216,8 @@ static DWORD stage5_own_overview(void) {
             if(!(type==85 && ((*(BYTE**)(u+12))[14]&0x20u)) &&
                stage5_own_position(u,&item->x,&item->y))item->flags|=S5_OWN_POSITION;
         }
+        if(type==134 && (item->flags&S5_OWN_BUILDING) && !(item->flags&S5_OWN_LOADED))
+            item->carrier_identity=stage5_own_nydus(u,local);
         if(stage5_item_worker_type(type))stage5_own_worker_accessory(u,local,count-1);
     }
     stage5_entity_own_end();

@@ -49,6 +49,7 @@ static DWORD stage5_detail_card_stamp(BYTE*);
 static void stage5_nuclear_sample(void);
 static void stage5_nuclear_reset(void);
 static int stage5_nuclear_abi_valid(void);
+static int stage5_depot_interrupted;
 #include "stage5_rate.h"
 #endif
 #ifdef SCAPI_STAGE4
@@ -119,6 +120,10 @@ static void sample_lifecycle(void) {
     previous_active=a; previous_pointer=p; previous_counter=c;
     SCAPI_State.active=a; SCAPI_State.tile_pointer=p;
     SCAPI_State.raw_counter=c; SCAPI_State.pause=U32(0x653940);
+#ifdef SCAPI_STAGE5
+    /* A pause can start and end between two scene samples. */
+    if(SCAPI_State.pause)stage5_depot_interrupted=1;
+#endif
 }
 static void sample(void) {
     DWORD i,n=0,changed=0;
@@ -308,6 +313,8 @@ static DWORD rectangle_selection(int x,int y,int x2,int y2,int same) {
 #include "stage5_building_memory.h"
 #include "stage5_entity_identity.h"
 static DWORD stage5_harvest_sample(BYTE *u,DWORD local,DWORD identity);
+static void stage5_depot_register(BYTE *u,DWORD local,DWORD identity);
+static void stage5_depot_finish(DWORD now,int configured);
 static void stage5_harvest_frame_end(DWORD count);
 #endif
 #include "stage4_view.h"

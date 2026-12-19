@@ -16,9 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 EPISODE_ROOT = ROOT / 'build/stage5/episodes'
 # The builder, transport, loader and cleanup share one release identity.
 # When advancing it, retain the previous pairs and their episode templates.
-RELEASE = 'v67'
+RELEASE = 'v68'
 TEMPLATE = ROOT / f'build/stage5/scapi_stage5_{RELEASE}_selected_path.dll'
 NEXT_TEMPLATE = ROOT / f'build/stage5/scapi_stage5_{RELEASE}_next_episode.dll'
+LEGACY_V67_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v67_selected_path.dll'
+LEGACY_V67_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v67_next_episode.dll'
 LEGACY_V66_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v66_selected_path.dll'
 LEGACY_V66_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v66_next_episode.dll'
 LEGACY_V65_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v65_selected_path.dll'
@@ -53,7 +55,8 @@ LEGACY_V51_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_perception_fixes.dll
 LEGACY_V51_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll'
 LEGACY_V49_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll'
 LEGACY_V49_NEXT_TEMPLATE = ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll'
-PRIOR_CANDIDATES = (LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
+PRIOR_CANDIDATES = (LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
+                    LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
                     LEGACY_V65_TEMPLATE, LEGACY_V65_NEXT_TEMPLATE,
                     LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,
                     LEGACY_V63_TEMPLATE, LEGACY_V63_NEXT_TEMPLATE,
@@ -70,9 +73,11 @@ PRIOR_CANDIDATES = (LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
                     LEGACY_V52_TEMPLATE, LEGACY_V52_NEXT_TEMPLATE,
                     LEGACY_V51_TEMPLATE, LEGACY_V51_NEXT_TEMPLATE,
                     LEGACY_V49_TEMPLATE, LEGACY_V49_NEXT_TEMPLATE)
-CURRENT_LOADERS = FIXED_V67_LOADERS = (
+CURRENT_LOADERS = FIXED_V68_LOADERS = (
     (TEMPLATE, ROOT / f'build/stage5/stage5_loader_{RELEASE}_selected_path.exe'),
     (NEXT_TEMPLATE, ROOT / f'build/stage5/stage5_loader_{RELEASE}_next_episode.exe'))
+FIXED_V67_LOADERS = ((LEGACY_V67_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v67_selected_path.exe'),
+                     (LEGACY_V67_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v67_next_episode.exe'))
 FIXED_V66_LOADERS = ((LEGACY_V66_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v66_selected_path.exe'),
                      (LEGACY_V66_NEXT_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v66_next_episode.exe'))
 FIXED_V65_LOADERS = ((LEGACY_V65_TEMPLATE, ROOT / 'build/stage5/stage5_loader_v65_selected_path.exe'),
@@ -212,6 +217,7 @@ def _legacy_v49_paths(token):
 def _episode_paths(token):
     # Recognition is independent of whether a new build would fit here.
     current = tuple((*layout, TEMPLATE) for layout in _current_layouts(token))
+    legacy67 = _version_paths('v67', token)
     legacy66 = _version_paths('v66', token)
     legacy65 = _version_paths('v65', token)
     legacy64 = _version_paths('v64', token)
@@ -230,6 +236,7 @@ def _episode_paths(token):
     legacy51 = _legacy_v51_paths(token)
     legacy49 = _legacy_v49_paths(token)
     return (*current,
+            (*legacy67, LEGACY_V67_TEMPLATE),
             (*legacy66, LEGACY_V66_TEMPLATE),
             (*legacy65, LEGACY_V65_TEMPLATE),
             (*legacy64, LEGACY_V64_TEMPLATE),
@@ -271,7 +278,7 @@ def episode_spec(candidate):
     # Compact names lack a version. Only releases using this layout
     # can supply an exact prior template. The byte check still applies.
     if dll.name == 'scapi_' + token + '.dll' and isinstance(descriptor, dict):
-        for prior in (LEGACY_V66_TEMPLATE, LEGACY_V65_TEMPLATE, LEGACY_V64_TEMPLATE, LEGACY_V63_TEMPLATE):
+        for prior in (LEGACY_V67_TEMPLATE, LEGACY_V66_TEMPLATE, LEGACY_V65_TEMPLATE, LEGACY_V64_TEMPLATE, LEGACY_V63_TEMPLATE):
             if descriptor.get('source_candidate') == str(prior):
                 template = prior
                 break
@@ -309,8 +316,12 @@ def _fixed_loader(loader, loaders, template, version):
     return None
 
 
-def _fixed_v67_loader(loader):
+def _fixed_v68_loader(loader):
     return _fixed_loader(loader, CURRENT_LOADERS, TEMPLATE, RELEASE)
+
+
+def _fixed_v67_loader(loader):
+    return _fixed_loader(loader, FIXED_V67_LOADERS, LEGACY_V67_TEMPLATE, 'v67')
 
 
 def _fixed_v66_loader(loader):
@@ -380,7 +391,7 @@ def approved_episode_candidate(candidate):
 def approved_episode_loader(loader):
     try:
         path = Path(os.path.abspath(loader))
-        for recognize in (_fixed_v67_loader, _fixed_v66_loader, _fixed_v65_loader, _fixed_v64_loader, _fixed_v63_loader, _fixed_v62_loader, _fixed_v61_loader, _fixed_v60_loader, _fixed_v59_loader, _fixed_v58_loader, _fixed_v57_loader, _fixed_v56_loader, _fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
+        for recognize in (_fixed_v68_loader, _fixed_v67_loader, _fixed_v66_loader, _fixed_v65_loader, _fixed_v64_loader, _fixed_v63_loader, _fixed_v62_loader, _fixed_v61_loader, _fixed_v60_loader, _fixed_v59_loader, _fixed_v58_loader, _fixed_v57_loader, _fixed_v56_loader, _fixed_v55_loader, _fixed_v54_loader, _fixed_v53_loader):
             fixed = recognize(path)
             if fixed is not None:
                 return fixed

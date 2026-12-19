@@ -71,7 +71,7 @@ def mark_gatherer(row, assignment):
     row['position'] = assignment.position
 
 
-def attach_own_assignments(assignments, by_identity, types, eligibility):
+def attach_own_assignments(assignments, by_identity, types, eligibility, *, observations=None):
     """Attach counts only to depots in the same complete owned roster."""
     if assignments is None:
         return None
@@ -81,7 +81,10 @@ def attach_own_assignments(assignments, by_identity, types, eligibility):
         if item.kind == 'depot':
             if types.get(identity) not in DEPOTS:
                 raise HarvestChanged()
-            depots[identity] = by_identity[identity]['gatherers'] = {'mineral':0, 'gas':0}
+            if observations is not None:
+                by_identity[identity]['gatherers'] = observations[identity]
+            else:
+                depots[identity] = by_identity[identity]['gatherers'] = {'mineral':0, 'gas':0}
     for identity, item in assignments.items():
         if item.kind == 'depot':
             continue
@@ -101,6 +104,6 @@ def attach_own_assignments(assignments, by_identity, types, eligibility):
                     raise HarvestChanged()
                 site['builder'] = row['entity_token']
                 row['construction_target'] = site['entity_token']
-        else:
+        elif observations is None:
             depots.get(item.depot, unknown)[item.kind] += 1
-    return unknown
+    return unknown if observations is None else None

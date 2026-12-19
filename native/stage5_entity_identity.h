@@ -2,7 +2,7 @@
 #define SCAPI_STAGE5_ENTITY_IDENTITY_H
 #include "stage4_attention_clock.h"
 /* This table is private. Only qualified public observations allocate a
-   serial. An enemy can retain it between observations, but never a target,
+   serial. Identity can survive an observation gap, but never a target,
    a position, a current contact or permission to report a death. */
 typedef struct S5EntityIdentity {
     DWORD identity,unique,sprite,continuous,seen,owned,own_seen;
@@ -25,17 +25,27 @@ static DWORD stage5_entity_next(void) {
     return ++stage5_entity_serial;
 }
 static DWORD stage5_entity_observe(BYTE *u,int owned) {
-    DWORD slot,sprite;S5EntityIdentity *entry;
+    DWORD slot,sprite,building=0;S5EntityIdentity *entry;
     stage5_entity_scope();
     if(!valid_unit(u)){stage5_entity_fault=1;return 0;}
     slot=(DWORD)((u-AT(0x5b2e68))/0x148u);
     entry=&stage5_entities[slot];sprite=(DWORD)(uintptr_t)*(BYTE**)(u+12);
     if(entry->enemy)memset(entry,0,sizeof(*entry));
-    if(!entry->continuous || entry->unique!=u[0xa5] || entry->sprite!=sprite) {
+    /* Own actors already have a continuous roster. Allied and neutral
+       buildings can leave the entire observation set on a camera pan.
+       Match their incarnation only when the view qualifies again. Never
+       extend continuous visibility, or identify a replacement by position. */
+    if(!owned) {
+        DWORD type=*(WORD*)(u+0x64);
+        if(type<228)building=U32(0x6b0358+type*4u)&1u;
+    }
+    if((!entry->continuous && !(building && entry->building && entry->owner==u[0x4c])) ||
+       entry->unique!=u[0xa5] || entry->sprite!=sprite) {
         entry->identity=stage5_entity_next();
         if(!entry->identity)return 0;
         entry->unique=u[0xa5];entry->sprite=sprite;
     }
+    entry->building=building;entry->owner=u[0x4c];
     entry->continuous=entry->seen=1;entry->owned=owned?1u:0u;
     if(owned)entry->own_seen=1;
     return entry->identity;

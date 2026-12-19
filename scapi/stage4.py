@@ -7,6 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 import struct
 from .actions import Actions, SelectionTicket, action_result
+from tools.stage2_readprobe import ProbeError
 from tools.stage4_client import Client
 from .panel_knowledge import PanelKnowledge
 from .panel_card import (PanelText,TextBudgetRequired,read_own_card,visible_work_progress,
@@ -17,7 +18,7 @@ from .weapon_names import WeaponNames
 from .visible_status import visible_panel_status
 from .unit_bounds import UnitBounds
 from .harvesting import WORKERS, HarvestChanged, mark_gatherer, read_assignments
-from .visible_effects import EffectsChanged, read_visible_effects
+from .visible_effects import EffectsChanged, read_ground_remains, read_visible_effects
 from .player_slots import public_player_slot, read_current_player_colors
 
 # Private protocol type, independent of the map's displayed unit name.
@@ -32,6 +33,18 @@ def _visible_spell_states(packed):
     if sample&0xe0!=0x80:return None
     return [name for index,name in enumerate(SPELL_VISIBLE_STATES) if sample&(1<<index)]
 
+def _visible_building(rules, kind):
+    # Use the same relocated 1.05 units.dat building bit as the view sampler.
+    # Natural resource sites also have it. The container bit would exclude
+    # real gas structures as well, so filter only the four natural sites.
+    if kind in (176, 177, 178, 188) or not callable(getattr(rules, 'read', None)):
+        return False
+    try:
+        flags, = struct.unpack('<I', rules.read(0x6b0358 + 4*kind, 4))
+    except (OSError, ProbeError, struct.error):
+        return False
+    return bool(flags & 1)
+
 def _needs_learning(knowledge,kind,*,owned,has_health=True,incomplete_building=False):
     if kind in (73,85):return False
     predicate=getattr(knowledge,'needs_learning',None)
@@ -42,7 +55,7 @@ def _needs_learning(knowledge,kind,*,owned,has_health=True,incomplete_building=F
 
 def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_names=None,
                           weapon_evidence=None,reused_weapons=None,commit=True,
-                          incomplete_building=False,status_text=None,work_progress=None):
+                          incomplete_building=False,status_text=None,work_progress=None,bind_current=True):
     if reply['result']!='ok':return action_result(reply)
     s=reply['developer_after']
     if not s['panel_available']:return {'status':'unavailable'}
@@ -69,7 +82,7 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
     if s['panel_has_shields'] and s['panel_has_health']:
         panel['shields']={'current':s['panel_shields'],'maximum':s['panel_max_shields'],
                           'upgrade':s['panel_shield_level']}
-        knowledge.observe_grade(owner,15,s['panel_shield_level'])
+        if bind_current:knowledge.observe_grade(owner,15,s['panel_shield_level'])
     if s['panel_owned'] and s['panel_has_energy']:
         panel['energy']={'current':s['panel_energy'],'maximum':s['panel_max_energy']}
     details={};complete=True
@@ -85,7 +98,7 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
                 'bonus':s[f'panel_{channel}_bonus'],'upgrade':s[f'panel_{channel}_level']}
     for channel,value in channels.items():
         native=channel.removesuffix('_attack')
-        knowledge.observe_grade(owner,s[f'panel_{native}_upgrade_id'],value['upgrade'])
+        if bind_current:knowledge.observe_grade(owner,s[f'panel_{native}_upgrade_id'],value['upgrade'])
         if profiles is not None and channel not in profiles:
             complete=False;continue
         profile=profiles.get(channel) if profiles is not None else None
@@ -94,7 +107,7 @@ def selected_panel_result(reply,knowledge=None,card=None,profiles=None,weapon_na
         complete=complete and matches
         known=value if matches else knowledge.value(kind,channel,value['upgrade'],profile)
         if known is not None:details[channel]=known
-    if profiles is not None:knowledge.bind_profiles(kind,owner,profiles)
+    if bind_current and profiles is not None:knowledge.bind_profiles(kind,owner,profiles)
     if details:panel['details']=details
     weapons={}
     if s['panel_has_health'] and profiles is not None:
@@ -254,9 +267,11 @@ class Stage4(Actions):
         own_grades=self._rules.own_completed_grades()
         classified=[];cache={};reused_names={};name_sources={}
         bounds=UnitBounds(self._client,s)
+        buildings={}
         try:
             gathering={} if for_click else (read_assignments(self._client,s,count,15) or {})
             effects=None if for_click else read_visible_effects(self._client,s)
+            remains=None if for_click else read_ground_remains(self._client,s)
         except (HarvestChanged,EffectsChanged):
             return {'status':'rejected','reason':'observation_changed_during_read'}
         name_text=PanelText(self._client.reader,text_budget_bytes,encoding)
@@ -279,6 +294,9 @@ class Stage4(Actions):
                 fields=(*fields[:15],health,*fields[16:])
             if kind>=228 or owner>=12 or any(g>61 for g in (ground,air,armor)) or health not in (0,1):
                 raise RuntimeError('invalid native private classification')
+            if (not for_click and relation in (2,4) and kind not in buildings and
+                    getattr(self._client,'protocol_version',0)>=27):
+                buildings[kind]=_visible_building(self._rules,kind)
             if (getattr(self._client,'protocol_version',0)>=27 and energy and
                     self._knowledge.name(kind) is None and self._knowledge.has_name_history(kind)):
                 if kind in name_sources:
@@ -315,77 +333,80 @@ class Stage4(Actions):
                 any(self._client.reader.read(address,len(raw))!=raw for address,raw in name_text.stamp) or
                 any(final[k]!=s[k] for k in ('epoch','camera_x','camera_y','view_serial','completed_serial'))):
             return {'status':'rejected','reason':'observation_changed_during_read'}
-        self._sync_own_grades(own_grades)
-        for kind,name in reused_names.items():self._knowledge.remember_name(kind,name)
-        units=[];learning_needed={};interceptors=[];fighter_points={}
-        for index,(fields,profiles,shielded,visual_bits,edges,assignment) in enumerate(classified):
-            visual,x,y,relation,hp,shields,energy,flags,kind,owner,ground,air,armor,gweapon,aweapon,health,extra=fields[:17]
-            if for_click and kind==85:continue
-            relation_name={1:'own',2:'allied',3:'enemy',4:'neutral'}[relation]
-            if entity_identity:
-                native_flags=struct.unpack_from('<I',raw,index*(80 if terrain_extension else 68)+28)[0]
-                identity=native_flags>>5
-            if kind==73 and not for_click:
-                if entity_identity and lifetime_identity:
-                    fighter_points[relation_name,owner,identity]=(x,y)
-                interceptors.append({'relation':relation_name,'screen_x':x-s['camera_x'],
-                                     'screen_y':y-s['camera_y']})
-                continue
-            # Dimensions are visible for all four relations, independently
-            # of whether the centre itself may be disclosed.
-            item={'appearance_token':f'sprite:{visual}',
-                  'bounds_px':edges,
-                  'relation':relation_name}
-            if kind==85:item['projectile']='scarab'
-            if getattr(self._client,'protocol_version',0)>=27:
-                item['visible_states']=[name for mask,name in ((2,'cloaked'),(4,'burrowed'),(8,'ensnared'))
-                                        if visual_bits&mask]
-                item['visible_states'].extend(_visible_spell_states(shields) or ())
-                appearance={}
-                if visual_bits&32:appearance['construction_stage']='finishing'
-                elif visual_bits&16:appearance['construction_stage']='in_progress'
-                if visual_bits&64:
-                    if not 1<=hp<=5000:raise RuntimeError('invalid native building effect count')
-                    appearance['damage_effect_count']=hp
-                if appearance:item['building_appearance']=appearance
-            if kind!=LARVA_TYPE:item['position']={'x':x,'y':y}
-            if entity_identity:
-                item['entity_token']=self._knowledge.token('entity',
-                    f'lifetime:{identity}' if getattr(self._client,'protocol_version',0)>=25 else identity)
-            if flags&16:item['rescuable']=True
-            if assignment:
-                mark_gatherer(item,assignment)
-            if assignment and item.get('position_basis'):
-                if terrain_extension:item['movement_domain']='air' if fields[19] else 'ground'
-            elif terrain_extension and kind==LARVA_TYPE:
-                # Keep the non-location movement fact, but never sample or
-                # expose the larva's centre, hit-test point or ground layer.
-                item['movement_domain']='air' if fields[19] else 'ground'
-            elif terrain_extension:
-                from .terrain_semantics import attach_unit_terrain
-                item['position_basis']='observed_visible_point'
-                item.update(attach_unit_terrain(fields,attachment['terrain']))
-                if 'terrain_sample_position' in item:
-                    if item['position']!=item['terrain_sample_position']:
-                        item['observed_point']=item['position']
-                    item['position']=dict(item['terrain_sample_position'])
-                    item['position_basis']='unit_center'
-            groups={'ground_attack':ground,'air_attack':air,'armor':armor}
-            if health and shielded:groups['shields']=15
-            item.update(self._knowledge.project(kind,owner,groups,profiles,reused))
-            is_incomplete=bool(visual_bits&(16|32));owned=(relation==1);has_hp=bool(health)
-            learning_key=(kind,owned,has_hp,is_incomplete)
-            if learning_key not in learning_needed:
-                learning_needed[learning_key]=_needs_learning(
-                    self._knowledge,kind,owned=owned,has_health=has_hp,
-                    incomplete_building=is_incomplete)
-            if learning_needed[learning_key]:item['unlearned']=True
-            amount=supply.value(kind,supply_snapshot) if supply is not None else None
-            if amount is not None and amount>0:item['supply_provided']=amount
-            # Precise current values belong to actual selection observations.
-            # Screen dwell alone never reveals every unit's health or energy.
-            units.append(item)
-        self._knowledge.commit()
+        # Keep grade, value and durable notice updates in one transaction,
+        # even when an upgrade completes while the camera is over empty ground.
+        with self._knowledge.transaction():
+            self._sync_own_grades(own_grades)
+            for kind,name in reused_names.items():self._knowledge.remember_name(kind,name)
+            units=[];learning_needed={};interceptors=[];fighter_points={}
+            for index,(fields,profiles,shielded,visual_bits,edges,assignment) in enumerate(classified):
+                visual,x,y,relation,hp,shields,energy,flags,kind,owner,ground,air,armor,gweapon,aweapon,health,extra=fields[:17]
+                if for_click and kind==85:continue
+                relation_name={1:'own',2:'allied',3:'enemy',4:'neutral'}[relation]
+                if entity_identity:
+                    native_flags=struct.unpack_from('<I',raw,index*(80 if terrain_extension else 68)+28)[0]
+                    identity=native_flags>>5
+                if kind==73 and not for_click:
+                    if entity_identity and lifetime_identity:
+                        fighter_points[relation_name,owner,identity]=(x,y)
+                    interceptors.append({'relation':relation_name,'screen_x':x-s['camera_x'],
+                                         'screen_y':y-s['camera_y']})
+                    continue
+                # Dimensions are visible for all four relations, independently
+                # of whether the centre itself may be disclosed.
+                item={'appearance_token':f'sprite:{visual}',
+                      'bounds_px':edges,
+                      'relation':relation_name}
+                if kind==85:item['projectile']='scarab'
+                if relation in (2,4) and buildings.get(kind):item['building']=True
+                if getattr(self._client,'protocol_version',0)>=27:
+                    item['visible_states']=[name for mask,name in ((2,'cloaked'),(4,'burrowed'),(8,'ensnared'))
+                                            if visual_bits&mask]
+                    item['visible_states'].extend(_visible_spell_states(shields) or ())
+                    appearance={}
+                    if visual_bits&32:appearance['construction_stage']='finishing'
+                    elif visual_bits&16:appearance['construction_stage']='in_progress'
+                    if visual_bits&64:
+                        if not 1<=hp<=5000:raise RuntimeError('invalid native building effect count')
+                        appearance['damage_effect_count']=hp
+                    if appearance:item['building_appearance']=appearance
+                if kind!=LARVA_TYPE:item['position']={'x':x,'y':y}
+                if entity_identity:
+                    item['entity_token']=self._knowledge.token('entity',
+                        f'lifetime:{identity}' if getattr(self._client,'protocol_version',0)>=25 else identity)
+                if flags&16:item['rescuable']=True
+                if assignment:
+                    mark_gatherer(item,assignment)
+                if assignment and item.get('position_basis'):
+                    if terrain_extension:item['movement_domain']='air' if fields[19] else 'ground'
+                elif terrain_extension and kind==LARVA_TYPE:
+                    # Keep the non-location movement fact, but never sample or
+                    # expose the larva's centre, hit-test point or ground layer.
+                    item['movement_domain']='air' if fields[19] else 'ground'
+                elif terrain_extension:
+                    from .terrain_semantics import attach_unit_terrain
+                    item['position_basis']='observed_visible_point'
+                    item.update(attach_unit_terrain(fields,attachment['terrain']))
+                    if 'terrain_sample_position' in item:
+                        if item['position']!=item['terrain_sample_position']:
+                            item['observed_point']=item['position']
+                        item['position']=dict(item['terrain_sample_position'])
+                        item['position_basis']='unit_center'
+                groups={'ground_attack':ground,'air_attack':air,'armor':armor}
+                if health and shielded:groups['shields']=15
+                item.update(self._knowledge.project(kind,owner,groups,profiles,reused))
+                is_incomplete=bool(visual_bits&(16|32));owned=(relation==1);has_hp=bool(health)
+                learning_key=(kind,owned,has_hp,is_incomplete)
+                if learning_key not in learning_needed:
+                    learning_needed[learning_key]=_needs_learning(
+                        self._knowledge,kind,owned=owned,has_health=has_hp,
+                        incomplete_building=is_incomplete)
+                if learning_needed[learning_key]:item['unlearned']=True
+                amount=supply.value(kind,supply_snapshot) if supply is not None else None
+                if amount is not None and amount>0:item['supply_provided']=amount
+                # Precise current values belong to actual selection observations.
+                # Screen dwell alone never reveals every unit's health or energy.
+                units.append(item)
         result={'status':'observed','observed_tick_ms':s['executed_tick'],'units':units,**attachment}
         if not for_click:
             from .high_speed import interceptor_summary
@@ -398,11 +419,26 @@ class Stage4(Actions):
                                        'width_tiles','height_tiles','tile_pointer')) if fighter_points else None
             self._interceptor_sample=(result['interceptors'],camera,fighter_points) if fighter_points else None
         if effects is not None:result['visible_effects']=effects
+        if remains is not None:result['ground_remains']=remains
         return result
 
     def _sync_own_grades(self,snapshot):
-        owner,grades=snapshot
-        for group,grade in enumerate(grades):self._knowledge.observe_grade(owner,group,grade)
+        self._knowledge.sync_own_grades(*snapshot)
+
+    def refresh_own_grades(self):
+        """Refresh already identified own types when the upgrade event precedes the view."""
+        before = self._client.peek()
+        if before['epoch'] != self._epoch or before['state'] != 3:
+            return False
+        snapshot = self._rules.own_completed_grades()
+        if self._rules.own_completed_grades() != snapshot:
+            return False
+        after = self._client.peek()
+        if after['epoch'] != self._epoch or after['state'] != 3:
+            return False
+        with self._knowledge.transaction():
+            self._sync_own_grades(snapshot)
+        return True
 
     def _validate_ticket(self,ticket):
         if not isinstance(ticket,SelectionTicket):raise ValueError('selection ticket required')
@@ -537,6 +573,8 @@ class Stage4(Actions):
             if name is not None:
                 self._knowledge.remember_name(s['panel_type'],name)
                 result['panel']['name']=name
+            if s['panel_owned'] and s['panel_has_health']:
+                self._knowledge.observe_own_profiles(s['panel_type'], s['panel_owner'], profiles)
             observe_capabilities=getattr(self._knowledge,'observe_unit_capabilities',None)
             if (s['panel_owned'] and s['details_ready'] and card is not None and
                     not result['panel'].get('temporary_card') and

@@ -33,6 +33,21 @@ class PanelRules:
             raise RuntimeError('local player changed during grade read')
         return owner,tuple(original+expansion)
 
+    def own_roster_profiles(self, kind):
+        """Only for types just identified in the player's verified own census.
+
+        Use the loaded type mappings. A turret's actual subunit and a Lurker's
+        current attack require a real view or panel. The roster has no armor
+        extra, so its group alone cannot authorize numeric armor reuse.
+        """
+        if not 0 <= kind < 228:
+            raise RuntimeError('invalid panel type')
+        ground = 130 if kind == 103 else self.byte(0x6ae418 + kind)
+        air = self.byte(0x6ada90 + kind)
+        rules = self.profiles(kind, ground, air, None)
+        rules['armor'] = {'group': self.byte(0x6b00a0 + kind)}
+        return rules
+
     def profiles(self,kind,ground_weapon,air_weapon,armor_extra):
         if not 0<=kind<228:raise RuntimeError('invalid panel type')
         result={}

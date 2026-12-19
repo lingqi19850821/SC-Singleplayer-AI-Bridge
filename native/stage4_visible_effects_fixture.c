@@ -88,6 +88,84 @@ static int test_areas(void) {
     puts("PASS: empty-ground areas, clipping, transparency, fog, UI, overlap, expiry, pool bounds");
     return 0;
 }
+static int test_remains(void) {
+    static const WORD pairs[][2]={
+        {134,7},{139,16},{141,20},{143,24},{147,32},{150,37},{158,53},
+        {160,57},{192,124},{230,230},{236,241},{484,920},{490,946},
+        {186,110},{223,216},{273,335},{187,111},{224,217},{274,336}
+    };
+    BYTE **heads=(BYTE**)AT(0x59e080),*sp,*im;
+    ScapiGroundRemainsTable *t=&SCAPI_GroundRemainsV1;
+    int i;
+    FILE *output;
+    CHECK(sizeof(*t)==30024 && sizeof(t->rows[0])==12);
+    for(i=0;i<19;++i) {
+        sp=make_sprite(i,pairs[i][0],pairs[i][1],65+i,64);
+        *(BYTE**)(sp+4)=heads[2];heads[2]=sp;
+    }
+    /* Two humanoid sprites at the same point, one storm over both. */
+    sp=make_sprite(19,236,241,75,64);*(BYTE**)(sp+4)=heads[2];heads[2]=sp;
+    sp=make_sprite(20,0x153,0x20d,75,64);*(BYTE**)(sp+4)=heads[2];heads[2]=sp;
+    CHECK(stage4_view()==SC_OK && !SCAPI_State.view_count && t->count==20);
+    CHECK(t->magic==0x31524753u && t->epoch==4 && t->serial==17);
+    CHECK(SCAPI_VisibleEffectsV1.count==1 && SCAPI_VisibleEffectsV1.rows[0].kind==2);
+    output=fopen("remains.bin","wb");
+    CHECK(output && fwrite(t,1,264,output)==264);fclose(output);
+    output=fopen("overlap.bin","wb");
+    CHECK(output && fwrite(&SCAPI_VisibleEffectsV1,1,44,output)==44);fclose(output);
+
+    heads[2]=sp=make_sprite(0,236,241,65,64);im=*(BYTE**)(sp+0x18);
+    stage4_effect_snapshot();CHECK(t->count==1 && !SCAPI_VisibleEffectsV1.count);
+    CHECK(t->rows[0].kind==11 && t->rows[0].x==67 && t->rows[0].y==64);
+    /* Change the frame's visible origin while leaving its sprite in place. */
+    image_for(sp,0,241,67,65);stage4_effect_snapshot();
+    CHECK(t->count==1 && t->rows[0].x==67 && t->rows[0].y==64);
+    image_for(sp,0,241,65,64);
+    heads[2]=NULL;stage4_effect_snapshot();CHECK(!t->count && t->magic);
+    heads[2]=sp;
+    sp[12]=2;stage4_effect_snapshot();CHECK(!t->count);sp[12]=1;
+    sp[14]=0x20;stage4_effect_snapshot();CHECK(!t->count);sp[14]=0;
+    im[0xc]=0x40;stage4_effect_snapshot();CHECK(!t->count);im[0xc]=0;
+    U16(0x68be88+236*2)=240;stage4_effect_snapshot();CHECK(!t->count);
+    *(WORD*)(im+8)=240;stage4_effect_snapshot();CHECK(!t->count);
+    U16(0x68be88+236*2)=241;*(WORD*)(im+8)=241;
+    /* Matching image alone, a live actor's death animation, or a matching
+       overlay with no matching primary must not produce a ground row. */
+    *(WORD*)(sp+8)=235;U16(0x68be88+235*2)=241;im[0x16]=1;
+    stage4_effect_snapshot();CHECK(!t->count);
+    *(WORD*)(sp+8)=236;im[0x16]=0;
+    *(BYTE**)(sp+0x18)=image_for(sp,1,240,65,64);
+    *(BYTE**)im=*(BYTE**)(sp+0x18);stage4_effect_snapshot();CHECK(!t->count);
+    *(BYTE**)im=NULL;*(BYTE**)(sp+0x18)=im;
+    *(BYTE**)(sp+0x20)=NULL;stage4_effect_snapshot();CHECK(!t->count);
+    *(BYTE**)(sp+0x20)=im;*(BYTE**)(im+0x3c)=NULL;
+    stage4_effect_snapshot();CHECK(!t->count);*(BYTE**)(im+0x3c)=sp;
+    ++im[0x20];stage4_effect_snapshot();CHECK(!t->count);--im[0x20];
+    im[0x1a]=1;stage4_effect_snapshot();CHECK(!t->count);im[0x1a]=0;
+    blocked_from=0;stage4_effect_snapshot();CHECK(!t->count);blocked_from=640;
+
+    heads[2]=sp=make_sprite(0,236,241,29,64); /* centre outside, clipped opaque edge */
+    stage4_effect_snapshot();CHECK(t->count==1 && t->rows[0].x==32 && t->rows[0].y==64);
+    heads[2]=make_sprite(0,236,241,27,64); /* only transparent pixels on screen */
+    stage4_effect_snapshot();CHECK(!t->count);
+    heads[2]=make_sprite(0,236,241,60,64);
+    tiles[2*64+1]=1;stage4_effect_snapshot();
+    CHECK(t->count==1 && t->rows[0].x==64 && t->rows[0].y==64);
+    tiles[2*64+2]=1;stage4_effect_snapshot();CHECK(!t->count);
+    tiles[2*64+1]=tiles[2*64+2]=0;
+    blocked_from=30;stage4_effect_snapshot();
+    CHECK(t->count==1 && t->rows[0].x==61 && t->rows[0].y==65);
+    blocked_from=640;heads[2]=NULL;
+    for(i=0;i<2500;++i) {
+        sp=make_sprite(i,236,241,65,64);*(BYTE**)(sp+4)=heads[2];heads[2]=sp;
+    }
+    stage4_effect_snapshot();CHECK(t->magic && t->count==2500);
+    *(BYTE**)(heads[2]+4)=heads[2];stage4_effect_snapshot();
+    CHECK(!t->magic && !SCAPI_VisibleEffectsV1.magic);
+    heads[2]=NULL;stage4_effect_snapshot();CHECK(t->magic && !t->count);
+    puts("PASS: 19 ground pairs, overlap, decay, clipping, UI, fog, stale sprites, capacity");
+    return 0;
+}
 static int test_units(void) {
     BYTE *sp=make_sprite(0,0x32,0x110,65,64),*u=AT(0x5b2e68);
     BYTE *sub=make_sprite(1,0x33,0x111,65,64),*turret=u+0x148;
@@ -164,5 +242,5 @@ int main(void) {
     SCAPI_State.view_wait_ms=500;SCAPI_State.dynamic_wait_ms=2000;
     SCAPI_State.tile_pointer=(DWORD)(uintptr_t)tiles;
     U32(0x65098c)=1;U32(0x6b28dc)=1;U32(0x63b310)=376;
-    return test_areas() || test_units() || test_scarab();
+    return test_areas() || test_remains() || test_units() || test_scarab();
 }

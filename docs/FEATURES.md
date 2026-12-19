@@ -29,7 +29,7 @@ In `player_runtime` and `player_authored`, `player` refers to the AI playing the
 
 #### Workers and buildings
 
-- **Gathering.** `gathering` is `mineral` or `gas` through travel, waiting, gathering and return. With `position_basis` set to `gathering_site`, the position is the resource center or `null` if unknown. `gatherers` counts each worker once at its last observed return destination for this job. `unassigned_gatherers` covers workers with no confirmed receiving base. Counts change when a reassignment takes effect.
+- **Gathering.** `gathering` is `mineral` or `gas` through travel, waiting, gathering and return. With `position_basis` set to `gathering_site`, the position is the resource center or `null` if unknown. Worker assignments can remain historical offscreen. With timed observations, centering a receiving base reveals `gatherers` in stages. The initial number of assigned workers sets a delay of one second per full ten. A longer observation can report a combined estimate after one second. Exact mineral and gas counts then update while centered. See [timing and compatibility](API_REFERENCE.md#depot-sight).
 - **Construction.** An approaching SCV reports its own position. While `constructing` is true, `position_basis` becomes `construction_site` and movement around the building is suppressed. The roster links the SCV's `construction_target` and the building's `builder` through entity tokens. Ordinary position reporting resumes when construction stops.
 - **Repair.** Each SCV has `repairing` only while actively repairing. When that flag disappears from a fresh observation of the same worker, repair has stopped. The reason, target health and worker's next job require separate evidence.
 - **Appearance.** `building_appearance` can include `damage_effect_count` and `construction_stage` (`in_progress` or `finishing`). A canceled upgrade can also look like it is finishing.
@@ -42,6 +42,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 - **Single selection.** Keep a legal single selection and a stable panel for `details_wait_ms` (normally two seconds). The camera can move. A different selection or a change to the relevant visible rules can require a fresh interval. `unlearned` marks a pending observation. The API records `detector` only when it reads the literal “Detector” label.
 - **Partial learning.** A foreign panel can teach visible stats, weapons and upgrades. Enemy energy stays private. Once those facts are learned, `partial_learned` can remain without prompting another observation. Only a normal own command card can complete that knowledge (`fully_known`) with skills and applicable `build_options`.
+- **Own upgrades.** A knowledge lookup separates completed levels in `own_upgrades` from older observed numbers. Learned values for a matching level are available immediately.
 - **Power and burrowing.** A first encounter with an unpowered building can teach stats. Once power returns, hold a stable selection again to learn the normal card. A `temporary_card` shows the current controls and preserves previously learned capabilities.
 - **Eggs.** Learn Larva and ordinary Egg once each. For the selected own Egg, read `hatching_target` and `work_progress.percent` when available on the panel. Both belong to that Egg at that moment.
 - **Live command card & group selection** — For completed owned units, the live command card reports mineral, gas, supply, and energy costs, native disabled-button requirement text, and separate production vs. research option groups. Selecting 2–12 owned units of the same type for two seconds learns their shared command-card labels (without overwriting individual unit stat signatures).
@@ -71,6 +72,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 - **Live viewport terrain & creep** — Publishes `screen_terrain` and `screen_terrain_creep` at one character per 16×16 px viewport cell, distinguishing live visible creep from previously observed fog creep.
 - **Visible losses.** `visible_death` requires confirmed lethal damage on screen to an own or enemy unit or building. It includes a visible point except for larvae. Loading, entering fog or disappearing alone never establishes a death.
 - **Unit effects.** `visible_states` can include `locked_down`, `irradiated`, `defensive_matrix`, `stasis_field` and `plagued`. Radiation can endanger nearby units as the affected unit moves. The API supplies no hidden timer or damage radius.
+- **Ground remains.** `ground_remains` reports visible traces by appearance and map pixel, with two building rubble sizes. These screen-only graphics are nonblocking and untargetable. Current building observations are separate from the recorded enemy sightings and their player slots.
 - **Area effects.** `visible_effects` lists `dark_swarm` and `psionic_storm` independently, even on empty ground or when overlapping. `visible_bounds_px` gives the inclusive map-pixel rectangle around the visible graphic, clipped to the view. Use it as a visual clue only.
 - **Fast units.** `projectile:"scarab"` follows ordinary position updates. A short flight can pass between samples. Launched Interceptors have no individual positions. Neither type requires learning.
 
@@ -99,10 +101,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. Native Bridge Safety, Lifecycle & Verified Unload
 
 - **Game path.** Select the original 1.05 x86 `StarCraft.exe` again after moving it. An explicit path takes precedence over `SCAPI_GAME_EXE`, then `D:/Starcraft/starcraft.exe`. `scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` is true. `inspect_game_install(...).version_matches` is advisory.
-- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v67 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
-- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v67 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
+- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v68 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
+- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v68 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
 - **Menus and exit.** `Lifecycle` checks ownership and pending actions, with a 334 ms menu interval and a 300-second save cooldown. Respect a player pause. If the cursor watcher starts, it attempts one Windows `SPI_SETCURSORS` reset when the game process exits.
-- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v67 and previous v49 and v51–v66 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
+- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v68 and previous v49 and v51–v67 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
 - **License.** Project code is AGPL-3.0-only. See [NOTICE.md](../NOTICE.md).
 
 ---
@@ -126,7 +128,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### 工人和建筑
 
-- **采集。** 前往、等待、采集和送还期间，`gathering` 为 `mineral` 或 `gas`。`position_basis` 为 `gathering_site` 时，位置指向资源中心，未知时为 `null`。每名工人只计入本次任务最近一次实际送还目标基地的 `gatherers`。尚无确定接收基地的工人单列在 `unassigned_gatherers`。改派实际生效后才更新人数。
+- **采集。** 前往、等待、采集和送还期间，`gathering` 为 `mineral` 或 `gas`。`position_basis` 为 `gathering_site` 时，位置指向资源中心，未知时为 `null`。屏外保留上次观察到的采集状态。启用分时观察后，镜头中心落在交资源的基地上时，按开始观察时的工人总数，每满十人需一秒。等候超过一秒时，第一秒可先给出整十总数下界。时间到后，`gatherers` 分别给出采矿、采气人数，持续居中时随变化更新。[计时和兼容说明](API_REFERENCE.md#depot-sight)
 - **施工。** SCV 前往工地时报告自身位置。开工后 `constructing` 为真，`position_basis` 变为 `construction_site`，不再逐次报告绕楼移动。名单中，工人的 `construction_target` 和建筑的 `builder` 通过实体标识互相指向。停工后恢复常规位置报告。
 - **维修。** 每名 SCV 只在实际维修时带有 `repairing`。同一名工人的新观察中该标记消失，表示维修已停止。停止原因、目标是否满血、工人是否空闲都需另行确认。
 - **建筑外观。** `building_appearance` 可含受损特效数 `damage_effect_count` 和施工外观 `construction_stage`。取值为施工中 `in_progress` 或收尾 `finishing`。取消升级也可能出现收尾外观。
@@ -139,6 +141,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 - **单选观察。** 保持有效单选和面板稳定，达到 `details_wait_ms`（通常为两秒）即可学习。镜头可以移开。改选或相关可见规则改变后可能需要重新计时。`unlearned` 标记仍需观察的对象。只有面板明确出现 “Detector” 字样时才记录 `detector`。
 - **部分学习。** 非己方面板能教会可见属性、武器和升级等级。敌方能量不公开。学完这些信息后，`partial_learned` 可以保留，接口不再反复催学。只有己方常规命令卡能补全技能和适用的 `build_options`，达到 `fully_known`。
+- **己方攻防。** 查询知识时，`own_upgrades` 提供本局已完成的等级。数值按类型、等级和当前规则复用，历史数值保留当时等级。
 - **供电与钻地。** 首次遇到断电建筑可先学属性。复电后再保持单选，补学常规命令卡。`temporary_card` 反映当前可见操作，保留已学的常规能力。
 - **蛋。** 幼虫和普通蛋各学一次。单选己方蛋时，按面板可见信息读取 `hatching_target` 和 `work_progress.percent`。两者仅描述这枚蛋当前的孵化任务。
 - **实时命令卡与编组学习** —— 选中已完工的己方单位时，当前命令卡会提供按钮所需的矿物/瓦斯/人口/能量消耗、原生禁用原因文本，并把生产与研究选项分组呈现。同时选中 2–12 个同类型己方单位停留满 2 秒，可学习它们共有的命令卡按钮名称（不会覆盖单体精确属性签名）。
@@ -168,6 +171,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 - **视野实时地形与菌毯** —— `screen_terrain` 与 `screen_terrain_creep` 按每个 16×16 像素格一个字符描述当前镜头地形，并区分当前可见菌毯与迷雾中记忆的菌毯。
 - **可见阵亡。** `visible_death` 只报告屏内确认受到致命伤害的己方或敌方单位和建筑。除幼虫外会附可见位置。装载、进入迷雾或消失本身都不能确认阵亡。
 - **单位特效。** `visible_states` 可含锁定 `locked_down`、辐射 `irradiated`、防御矩阵 `defensive_matrix`、静止 `stasis_field` 和瘟疫 `plagued`。辐射的危险会随携带者移动，影响附近单位。接口不提供隐藏计时和伤害半径。
+- **地面残骸。** `ground_remains` 只报告当前画面内可见的残骸外观和地图像素位置。建筑废墟分大小两种。残骸不挡路、不可点选。建筑的当前观察与敌方建筑最后目击位置和玩家编号分开提供。
 - **区域特效。** `visible_effects` 分别列出黑暗蜂群 `dark_swarm` 和心灵风暴 `psionic_storm`，空地和重叠区域也能报告。`visible_bounds_px` 是可见图像在当前画面内的外接矩形，使用地图像素，包含边缘。不能据此判断精确伤害范围。
 - **高速单位。** 甲虫弹 `projectile:"scarab"` 随普通位置变化更新，短暂飞行可能落在两次采样之间。出击的舰载机不逐架报告坐标。两者均免学。
 
@@ -196,10 +200,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生桥接安全、生命周期与无损卸载还原
 
 - **游戏路径。** 移动游戏后，重新选择原版 1.05 x86 的 `StarCraft.exe`。优先使用显式路径，其次为 `SCAPI_GAME_EXE`，最后回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 为真。`inspect_game_install(...).version_matches` 只作提示。
-- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v67 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v67 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
+- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v68 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v68 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
 - **菜单与退出。** `Lifecycle` 核对会话归属和待处理动作，菜单操作间隔 334 毫秒，存档冷却 300 秒。须尊重玩家暂停。若光标监视器启动成功，游戏进程退出时会尝试一次 Windows `SPI_SETCURSORS` 重置。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v67 以及早期的 v49、v51–v66 候选。v50 / ABI 28 诊断版不在验证范围内。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v68 以及早期的 v49、v51–v67 候选。v50 / ABI 28 诊断版不在验证范围内。
 - **许可。** 项目代码采用 AGPL-3.0-only。详见 [NOTICE.md](../NOTICE.md)。
 
 ---
@@ -223,7 +227,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### 工人和建築
 
-- **採集。** 前往、等待、採集和送還期間，`gathering` 為 `mineral` 或 `gas`。`position_basis` 為 `gathering_site` 時，位置指向資源中心，未知時為 `null`。每名工人只計入本次任務最近一次實際送還的目標基地的 `gatherers`。尚無確定接收基地的工人另列在 `unassigned_gatherers`。改派實際生效後才更新人數。
+- **採集。** 前往、等待、採集和送還期間，`gathering` 為 `mineral` 或 `gas`。`position_basis` 為 `gathering_site` 時，位置指向資源中心，未知時為 `null`。畫面外保留上次觀察到的採集狀態。啟用分時觀察後，鏡頭中心落在收取資源的基地上時，按開始觀察時的工人總數，每滿十人需一秒。等候超過一秒時，第一秒可先給出整十總數下限。時間到後，`gatherers` 分別給出採礦、採氣人數，持續置中時隨變化更新。[計時及相容說明](API_REFERENCE.md#depot-sight)
 - **施工。** SCV 前往工地時回報自身位置。開工後 `constructing` 為真，`position_basis` 變為 `construction_site`，不再逐次回報繞樓移動。名單中，工人的 `construction_target` 和建築的 `builder` 透過實體識別碼互相指向。停工後恢復一般位置回報。
 - **維修。** 每名 SCV 只在實際維修時帶有 `repairing`。同一名工人的新觀察中該標記消失，表示維修已停止。停止原因、目標是否滿血、工人是否閒置都需另行確認。
 - **建築外觀。** `building_appearance` 可含受損特效數 `damage_effect_count` 和施工外觀 `construction_stage`。取值為施工中 `in_progress` 或收尾 `finishing`。取消升級也可能出現收尾外觀。
@@ -236,6 +240,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 - **單選觀察。** 保持有效單選和面板穩定，達到 `details_wait_ms`（通常為兩秒）即可學習。鏡頭可以移開。改選或相關可見規則改變後可能需要重新計時。`unlearned` 標記仍需觀察的對象。只有面板明確出現 “Detector” 字樣時才記錄 `detector`。
 - **部分學習。** 非己方面板能教會可見屬性、武器和升級等級。敵方能量不公開。學完這些資訊後，`partial_learned` 可以保留，介面不再反覆提示學習。只有己方常規命令卡能補全技能和適用的 `build_options`，達到 `fully_known`。
+- **己方攻防。** 查詢知識時，`own_upgrades` 提供本局已完成的等級。數值依類型、等級與目前規則沿用，歷史數值保留當時等級。
 - **供電與鑽地。** 首次遇到斷電建築可先學屬性。復電後再保持單選，補學常規命令卡。`temporary_card` 反映目前可見操作，保留已學的常規能力。
 - **蛋。** 幼蟲和普通蛋各學一次。單選己方蛋時，按面板可見資訊讀取 `hatching_target` 和 `work_progress.percent`。兩者僅描述這枚蛋目前的孵化任務。
 - **即時命令卡與編組學習** —— 選取已完工的己方單位時，目前命令卡會提供按鈕所需的礦物/瓦斯/人口/能量消耗、原生停用原因文字，並將生產與研究選項分組呈現。同時選取 2–12 個同類型己方單位停留滿 2 秒，可學習它們共用的命令卡按鈕名稱（不會覆寫單體精確屬性簽章）。
@@ -265,6 +270,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 - **視野即時地形與蟲苔** —— `screen_terrain` 與 `screen_terrain_creep` 以每個 16×16 像素格一個字元描述目前鏡頭地形，並區分目前可見蟲苔與迷霧中記憶的蟲苔。
 - **可見陣亡。** `visible_death` 只回報畫面內確認受到致命傷害的己方或敵方單位和建築。除幼蟲外會附可見位置。裝載、進入迷霧或消失本身都不能確認陣亡。
 - **單位特效。** `visible_states` 可含鎖定 `locked_down`、輻射 `irradiated`、防禦矩陣 `defensive_matrix`、靜止 `stasis_field` 和瘟疫 `plagued`。輻射的危險會隨攜帶者移動，影響附近單位。介面不提供隱藏計時和傷害半徑。
+- **地面殘骸。** `ground_remains` 只回報目前畫面內可見的殘骸外觀及地圖像素位置。建築廢墟分大小兩種。殘骸不擋路、不可點選。建築的目前觀察與敵方建築最後目擊位置和玩家編號分開提供。
 - **區域特效。** `visible_effects` 分別列出黑暗蜂群 `dark_swarm` 和心靈風暴 `psionic_storm`，空地和重疊區域也能回報。`visible_bounds_px` 是可見圖像在目前畫面內的外接矩形，使用地圖像素，包含邊緣。不能據此判斷精確傷害範圍。
 - **高速單位。** 甲蟲彈 `projectile:"scarab"` 隨一般位置變化更新，短暫飛行可能落在兩次取樣之間。出擊的艦載機不逐架回報座標。兩者均免學。
 
@@ -293,8 +299,8 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生橋接安全、生命週期與無損卸載還原
 
 - **遊戲路徑。** 移動遊戲後，重新選取原版 1.05 x86 的 `StarCraft.exe`。優先使用明確指定的路徑，其次為 `SCAPI_GAME_EXE`，最後回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 為真。`inspect_game_install(...).version_matches` 僅作提示。
-- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v67 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v67 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
+- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v68 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v68 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
 - **選單與退出。** `Lifecycle` 核對工作階段歸屬和待處理動作，選單操作間隔 334 毫秒，存檔冷卻 300 秒。須尊重玩家暫停。若游標監視器啟動成功，遊戲程序結束時會嘗試一次 Windows `SPI_SETCURSORS` 重設。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v67 及早期的 v49、v51–v66 候選。v50 / ABI 28 診斷版不在驗證範圍內。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v68 及早期的 v49、v51–v67 候選。v50 / ABI 28 診斷版不在驗證範圍內。
 - **授權。** 專案程式碼採用 AGPL-3.0-only。詳見 [NOTICE.md](../NOTICE.md)。

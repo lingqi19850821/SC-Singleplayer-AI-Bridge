@@ -1309,9 +1309,16 @@ class AutomaticInformation:
                 self.last_creep_sig=creep_sig
                 self.last_creep_tick_ms=tick
 
-    def _record(self, records, source, result, *, append=False, key=None, update=None, units_only=False):
+    def _record(self, records, source, result, *, append=False, key=None, update=None, units_only=False, refresh_grades=True):
         if result.get('status') == 'outcome_unknown':
             raise RuntimeError('automatic observation outcome unknown; no mailbox retry')
+        if refresh_grades and source == 'events' and any(isinstance(e, dict) and e.get('kind') == 'upgrade_completed'
+                                      for e in result.get('events', ())):
+            # Both scheduled and alert-bearing pages may be delivered before
+            # the next view. Only read the completed local player's levels.
+            refresh = getattr(getattr(self.runtime, 'api', None), 'refresh_own_grades', None)
+            if callable(refresh):
+                refresh()
         if source == 'building_memory_status' and isinstance(result, dict):
             status_key = self._building_memory_status_key(result)
             if status_key == self._building_memory_status_key_value:
@@ -1406,7 +1413,7 @@ class AutomaticInformation:
                 # time across this gap.
                 self._own_stationary_last_tick_ms=None
                 history=deepcopy(self.last_view)
-                for transient in ('visible_effects','interceptors'):
+                for transient in ('visible_effects','interceptors','ground_remains'):
                     history.pop(transient,None)
                 for name in self.last_view_availability_keys:
                     history.pop(name,None)
@@ -1577,7 +1584,15 @@ class AutomaticInformation:
                 observed_session=session,expected_session=session,
                 include_selected_amount=include_selected_amount,selected=selected,current_camera=camera,census_serial=census_serial,
                 published_tokens=previous)
-            if clean.get('status')=='observed':clean['sites']={**deepcopy(previous),**clean['sites']}
+            if clean.get('status')=='observed':
+                clean['sites']={**deepcopy(previous),**clean['sites']}
+                # A missing off-camera resource must not shrink a remembered
+                # transport strip. Use only this run's screen-confirmed changes.
+                if getattr(getattr(api, '_client', None), 'depot_sight_address', None) is not None:
+                    from .harvest_zones import observed_sites
+                    api._harvest_sites = observed_sites(api, state, (
+                        site for site in clean['sites'].values()
+                        if site.get('presence') == 'observed_present'))
         elif (previous and identity is not None and identity==self.last_resources_identity
                 and scope==self.last_resources_scope):
             clean=dict(deepcopy(self.last_resources),**{key:value for key,value in result.items()
@@ -1669,7 +1684,7 @@ class AutomaticInformation:
         Stage5 only publishes `work` for the valid building work record, so its
         mere presence marks a building even when both names are null.
         """
-        if 'work' in row or 'supply_provided' in row:
+        if row.get('building') or 'work' in row or 'supply_provided' in row:
             return False
         remembered = getattr(self, '_remembered_buildings_seen', None)
         if isinstance(remembered, dict) and token in remembered:
@@ -2057,11 +2072,11 @@ class AutomaticInformation:
                           'over_budget':elapsed>334}
         return self.last_step
 
-    def pump_events_only(self):
-        """Drain new journal events without any gameplay observation or action.
+    def pump_events_only(self, *, refresh_grades=False):
+        """Drain the journal. Only active gameplay polling may refresh owned grades.
 
-        Used only by a held session that must keep cutscene/transmission text
-        flowing. It shares the normal scan's durable event cursor, so a later
+        A held session keeps cutscene/transmission text flowing without
+        any gameplay reads. It shares the normal scan's durable event cursor, so a later
         full scan never emits the same event twice. View, terrain, selection,
         resources and every native action remain untouched.
         """
@@ -2078,7 +2093,7 @@ class AutomaticInformation:
         self._stage_event_head(records, page, source, cursor)
         new_events = page.get('events') or []
         if new_events:
-            self._record(records, 'events', page, append=True)
+            self._record(records, 'events', page, append=True, refresh_grades=refresh_grades)
             advances[source] = page['next_cursor']
             if any(isinstance(ev, dict) and ev.get('kind') in self.DISCRETE_THREAT_EVENTS
                    for ev in new_events):
@@ -2171,7 +2186,7 @@ class AutomaticInformation:
         if self.schedule is not None:
             if self._scan_advances and 'events:' + run_ref in self._scan_advances:
                 self.flush_partial()
-            page = self.pump_events_only()
+            page = self.pump_events_only(refresh_grades=True)
             if page and page.get('events'):
                 now=time.monotonic()
                 self.schedule.wake(now)
@@ -2199,7 +2214,7 @@ class AutomaticInformation:
                   'position_basis','bounds_px','gathering','gatherers','constructing','builder',
                   'construction_target','repairing','larva_count','hatching_target','temporary_card',
                   'hp','shields','energy','armor_upgrade','ground_attack_upgrade','air_attack_upgrade',
-                  'work','work_progress')
+                  'work','work_progress','building')
         result = {key:deepcopy(row[key]) for key in fields if key in row}
         for field in ('hp','shields','energy'):
             if isinstance(result.get(field),dict):
@@ -2349,6 +2364,7 @@ class AutomaticInformation:
     @staticmethod
     def _remembered_building_signature(row):
         return _json({'appearance_token':row.get('appearance_token'),
+                      'relation':row.get('relation'),'player_slot':row.get('player_slot'),
                       'last_seen_position':row.get('last_seen_position'),
                       'currently_observed':row.get('currently_observed'),
                       'name':row.get('name')})

@@ -14,6 +14,31 @@ typedef struct ScapiEffectTable {
 } ScapiEffectTable;
 __declspec(dllexport) ScapiEffectTable SCAPI_VisibleEffectsV1;
 
+/* Independent optional export: old ABI 27 readers still see just spell areas.
+   One row per drawn sprite, even for identical, overlapping remains. */
+typedef struct ScapiGroundRemains {
+    DWORD kind;
+    LONG x,y;
+} ScapiGroundRemains;
+typedef struct ScapiGroundRemainsTable {
+    DWORD magic,epoch,serial,camera_x,camera_y,count;
+    ScapiGroundRemains rows[S4_FX_SPRITES];
+} ScapiGroundRemainsTable;
+__declspec(dllexport) ScapiGroundRemainsTable SCAPI_GroundRemainsV1;
+
+/* 1.05 persistent ground artwork only. Index by sprite, then match the
+   primary image as well as the loaded sprites.dat mapping. A death animation
+   of the original actor, debris or an attached overlay cannot qualify.
+   Collapse shared bodies and rubble to their appearance before publication. */
+static const struct { WORD image,kind; } s4_remains[]={
+    [134]={7,1}, [139]={16,2}, [141]={20,3}, [143]={24,4},
+    [147]={32,5}, [150]={37,6}, [158]={53,7}, [160]={57,8},
+    [192]={124,9}, [230]={230,10}, [236]={241,11},
+    [484]={920,12}, [490]={946,13},
+    [186]={110,14}, [223]={216,14}, [273]={335,14},
+    [187]={111,15}, [224]={217,15}, [274]={336,15}
+};
+
 typedef struct S4EffectView {
     DWORD mask,width,height;
     const DWORD *tiles;
@@ -139,12 +164,16 @@ static int stage4_scarab_anchor(BYTE *sp,int *x,int *y) {
 
 static void stage4_effect_snapshot(void) {
     ScapiEffectTable *table=&SCAPI_VisibleEffectsV1;
+    ScapiGroundRemainsTable *ground=&SCAPI_GroundRemainsV1;
     S4EffectView view;
     BYTE *pool=AT(0x587ee0),**heads=(BYTE**)AT(0x59e080);
     DWORD i,visited=0;
     table->magic=0;table->count=0;
     table->epoch=SCAPI_State.epoch;table->serial=SCAPI_State.view_serial;
     table->camera_x=SCAPI_State.camera_x;table->camera_y=SCAPI_State.camera_y;
+    ground->magic=0;ground->count=0;
+    ground->epoch=table->epoch;ground->serial=table->serial;
+    ground->camera_x=table->camera_x;ground->camera_y=table->camera_y;
     /* 410440 walks these active sprite chains by map row and visibility.
        4121B3..B8: 2500 sprites, stride 0x24. An inactive pool slot can
        retain a former sprite ID, so never use a pool scan as evidence. */
@@ -154,25 +183,40 @@ static void stage4_effect_snapshot(void) {
         BYTE *sp;
         for(sp=heads[i];sp;sp=*(BYTE**)(sp+4)) {
             BYTE *image;
-            DWORD id,kind,offset=(DWORD)((uintptr_t)sp-(uintptr_t)pool);
+            DWORD id,expected,offset=(DWORD)((uintptr_t)sp-(uintptr_t)pool);
             ScapiEffectBounds *row;
             if(offset>=S4_FX_SPRITES*0x24u || offset%0x24u || ++visited>S4_FX_SPRITES)return;
             if(!(sp[12]&view.mask) || (sp[14]&0x20))continue;
             /* 1.05 flingy -> sprite -> image -> GRP:
                7D -> 11E -> 151 Dswarm, 9D -> 153 -> 20D psiStorm. */
             id=*(WORD*)(sp+8);
-            if(id==0x11e)kind=S4_FX_SWARM;
-            else if(id==0x153)kind=S4_FX_STORM;
+            if(id==0x11e)expected=0x151;
+            else if(id==0x153)expected=0x20d;
+            else if(id<sizeof(s4_remains)/sizeof(s4_remains[0]) && s4_remains[id].kind)
+                expected=s4_remains[id].image;
             else continue;
             image=*(BYTE**)(sp+0x18);
-            if(!stage4_primary_drawn(sp,image) ||
-               *(WORD*)(image+8)!=(kind==S4_FX_SWARM?0x151:0x20d) ||
-               *(WORD*)(image+8)!=U16(0x68be88+2u*id))continue;
+            if(!stage4_primary_drawn(sp,image) || *(WORD*)(image+8)!=expected ||
+               expected!=U16(0x68be88+2u*id))continue;
+            if(id!=0x11e && id!=0x153) {
+                ScapiEffectBounds bounds;
+                ScapiGroundRemains *remains=ground->rows+ground->count;
+                int x,y,cx=*(short*)(sp+20),cy=*(short*)(sp+22);
+                if(!stage4_effect_pixels(&view,image,&bounds,&x,&y))continue;
+                /* A decay frame can change shape without moving the sprite.
+                   Keep its legal anchor stable. At an obscured edge disclose
+                   only a currently visible opaque pixel. */
+                if(stage4_effect_pixel(&view,cx,cy)){x=cx;y=cy;}
+                remains->kind=s4_remains[id].kind;
+                remains->x=x;remains->y=y;++ground->count;
+                continue;
+            }
             row=table->rows+table->count;
             if(!stage4_effect_pixels(&view,image,row,NULL,NULL))continue;
-            row->kind=kind;++table->count;
+            row->kind=id==0x11e?S4_FX_SWARM:S4_FX_STORM;++table->count;
         }
     }
     table->magic=0x31454653u;
+    ground->magic=0x31524753u;
 }
 #endif

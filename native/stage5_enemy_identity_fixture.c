@@ -12,10 +12,12 @@ static BYTE *actor,*sprite;
 static DWORD WINAPI fixture_tick(void){return tick;}
 static int FAST fixture_mask(int x,int y){return 0;}
 static void *FAST fixture_hit(int x,int y){return actor;}
+static DWORD FAST fixture_armor(void *unit){return 0;}
 static void *FAST fixture_name(unsigned type){return NULL;}
 static BYTE *fixture_address(DWORD va){
     if(va==0x43f2b0)return (BYTE*)fixture_mask;
     if(va==0x4c10d0)return (BYTE*)fixture_hit;
+    if(va==0x43b220)return (BYTE*)fixture_armor;
     if(va==0x425390)return (BYTE*)fixture_name;
     return game+(va-0x400000u);
 }
@@ -106,7 +108,7 @@ static void building_and_ownership(void){
     episode=last(S5_EVENT_ALLIED_CONTACT)->color;
     camera(0);CHECK(reenter()!=id && scene_view[0].relation==2);
     CHECK(last(S4_EVENT_STALE)->color==episode);
-    id=view_id();camera(1024);step(1);camera(0);CHECK(reenter()!=id);
+    id=view_id();camera(1024);step(1);camera(0);CHECK(reenter()==id);
     camera(1024);step(1);actor[0x4c]=11;step(1);step(5000);
     CHECK(last(S5_EVENT_NEUTRAL_CONTACT)->text_bytes==0);
     actor[0x4c]=0;step(1);last(S4_EVENT_STALE);
@@ -114,6 +116,39 @@ static void building_and_ownership(void){
     step(40000);CHECK(stage5_entity_observe(actor,1)==id);
     CHECK(stage4_events_stop()==SC_OK);
     puts("PASS: map-first lifted Terran building, reuse, allied and neutral contacts, own roster");
+}
+static void building_screen_roundtrips(void){
+    /* A lifetime in the legal view is separate from the minimap contact. */
+    BYTE owners[4]={0,2,1,11};
+    U8(0x50d39e)=1;
+    ScapiViewItem samples[4][4];
+    DWORD i,first,second,third,replacement;
+    for(i=0;i<4;i++){
+        actor[0x4c]=owners[i];actor[0xa5]++;
+        *(WORD*)(actor+0x64)=106;U32(0x6b0358+106*4)=1;
+        *(short*)(sprite+20)=200;
+        camera(0);first=reenter();samples[i][0]=scene_view[0];
+        CHECK(scene_view[0].relation==i+1);
+        camera(1024);step(1);step(60000);CHECK(!scene_count);
+        camera(0);second=reenter();samples[i][1]=scene_view[0];
+        camera(1024);sprite[12]=0;step(1);step(20000);CHECK(!scene_count);
+        *(DWORD*)(actor+0xdc)=4;*(short*)(sprite+20)=232;
+        camera(0);sprite[12]=1;third=reenter();samples[i][2]=scene_view[0];
+        *(DWORD*)(actor+0xdc)=0;step(1);CHECK(view_id()==third);
+        /* Same slot, player, type, sprite and site. New native generation. */
+        actor[0xa5]++;replacement=reenter();samples[i][3]=scene_view[0];
+        printf("building relation=%lu original=%lu pan=%lu fog_lift=%lu rebuilt=%lu\n",
+               i+1,first,second,third,replacement);
+        CHECK(replacement!=third);
+    }
+    save("buildings.bin",samples,sizeof(samples));
+    /* The extra retention must not apply to mobile allied/neutral actors. */
+    for(i=1;i<=3;i+=2){
+        actor[0x4c]=owners[i];actor[0xa5]++;*(WORD*)(actor+0x64)=37;
+        first=reenter();camera(1024);step(1);camera(0);CHECK(reenter()!=first);
+    }
+    U8(0x50d39e)=0;actor[0x4c]=1;
+    camera(1024);step(1);
 }
 static void boundaries(void){
     DWORD id,i;
@@ -178,6 +213,6 @@ int main(void){
     event_stream=calloc(1,bytes);CHECK(event_stream);
     CHECK(scapi_event_init(event_stream,bytes,64,SCAPI_State.epoch)==SCAPI_EVENT_OK);
     SCAPI_State.events_enabled=1;
-    mobile();building_and_ownership();boundaries();
+    mobile();building_screen_roundtrips();building_and_ownership();boundaries();
     free(event_stream);free(game);return 0;
 }

@@ -164,13 +164,13 @@ class GameInstallTests(unittest.TestCase):
 
     def test_current_and_prior_artifact_and_loader_allowlists_remain_compatible(self):
         token = 'a' * 32
-        self.assertEqual(native_episode_artifacts.RELEASE, 'v67')
+        self.assertEqual(native_episode_artifacts.RELEASE, 'v68')
         self.assertEqual(stage5_client.Client.protocol_version, 27)
         self.assertEqual(stage5_client.Client.dll_path, native_episode_artifacts.TEMPLATE)
         self.assertEqual(native_episode_artifacts.TEMPLATE.name,
-                         'scapi_stage5_v67_selected_path.dll')
+                         'scapi_stage5_v68_selected_path.dll')
         self.assertEqual(native_episode_artifacts.NEXT_TEMPLATE.name,
-                         'scapi_stage5_v67_next_episode.dll')
+                         'scapi_stage5_v68_next_episode.dll')
         self.assertEqual(native_episode_artifacts.LEGACY_V61_TEMPLATE.name,
                          'scapi_stage5_v61_gas_depletion.dll')
         self.assertIn(native_episode_artifacts.LEGACY_V61_TEMPLATE,
@@ -180,7 +180,10 @@ class GameInstallTests(unittest.TestCase):
         v67_loaders = {path.name for _dll, path in native_episode_artifacts.FIXED_V67_LOADERS}
         self.assertEqual(v67_loaders, {'stage5_loader_v67_selected_path.exe',
                                        'stage5_loader_v67_next_episode.exe'})
-        self.assertEqual(v67_loaders, {build_native.STABLE_LOADER_NAME,
+        v68_loaders = {path.name for _dll, path in native_episode_artifacts.FIXED_V68_LOADERS}
+        self.assertEqual(v68_loaders, {'stage5_loader_v68_selected_path.exe',
+                                       'stage5_loader_v68_next_episode.exe'})
+        self.assertEqual(v68_loaders, {build_native.STABLE_LOADER_NAME,
                                        build_native.STABLE_NEXT_LOADER_NAME})
         v66_loaders = {path.name for _dll, path in native_episode_artifacts.FIXED_V66_LOADERS}
         v65_loaders = {path.name for _dll, path in native_episode_artifacts.FIXED_V65_LOADERS}
@@ -201,14 +204,15 @@ class GameInstallTests(unittest.TestCase):
         self.assertEqual(v61_loaders, {'stage5_loader_v61_gas_depletion.exe',
                                        'stage5_loader_v61_next_episode.exe'})
         approved = {path.name for path in native_loader_runtime.APPROVED_LOADERS}
+        self.assertTrue(v68_loaders <= approved)
         self.assertTrue(v67_loaders <= approved)
         self.assertTrue(v66_loaders <= approved)
         self.assertTrue(v65_loaders <= approved)
         self.assertTrue(v64_loaders <= approved)
         self.assertTrue(v63_loaders <= approved)
-        self.assertNotIn('stage5_loader_v68_selected_path.exe', approved)
+        self.assertNotIn('stage5_loader_v69_selected_path.exe', approved)
         self.assertFalse(session_native_cleanup.approved_candidate(
-            native_episode_artifacts.TEMPLATE.with_name('scapi_stage5_v68_selected_path.dll')))
+            native_episode_artifacts.TEMPLATE.with_name('scapi_stage5_v69_selected_path.dll')))
         self.assertTrue(v62_loaders <= approved)
         self.assertTrue(v61_loaders <= approved)
         self.assertEqual(Path(session_native_cleanup.CANDIDATE).name,
@@ -224,9 +228,11 @@ class GameInstallTests(unittest.TestCase):
         self.assertEqual(session_native_cleanup.GAME,
                          session_native_cleanup.DEFAULT_GAME)
         self.assertEqual(stage5_client.CANDIDATE.name,
-                         'scapi_stage5_v67_selected_path.dll')
+                         'scapi_stage5_v68_selected_path.dll')
         stage5_prior = {path.name for path in stage5_client.PRIOR_CANDIDATES}
         for prior, template in (
+                (session_native_cleanup.PRIOR_V67_CANDIDATE, native_episode_artifacts.LEGACY_V67_TEMPLATE),
+                (session_native_cleanup.PRIOR_V67_NEXT_CANDIDATE, native_episode_artifacts.LEGACY_V67_NEXT_TEMPLATE),
                 (session_native_cleanup.PRIOR_V66_CANDIDATE, native_episode_artifacts.LEGACY_V66_TEMPLATE),
                 (session_native_cleanup.PRIOR_V66_NEXT_CANDIDATE, native_episode_artifacts.LEGACY_V66_NEXT_TEMPLATE),
                 (session_native_cleanup.PRIOR_V65_CANDIDATE, native_episode_artifacts.LEGACY_V65_TEMPLATE),
@@ -246,10 +252,10 @@ class GameInstallTests(unittest.TestCase):
         self.assertIn('scapi_stage5_v61_next_episode.dll', stage5_prior)
         layouts = native_episode_artifacts._episode_paths(token)
         self.assertEqual(layouts[0][1].name,
-                         'scapi_stage5_v67_episode_' + token + '.dll')
-        self.assertEqual(layouts[0][2].name, 'stage5_loader_v67_episode_' + token + '.exe')
+                         'scapi_stage5_v68_episode_' + token + '.dll')
+        self.assertEqual(layouts[0][2].name, 'stage5_loader_v68_episode_' + token + '.exe')
         self.assertEqual(layouts[0][3], native_episode_artifacts.TEMPLATE)
-        for version in (49, *range(51, 67)):
+        for version in (49, *range(51, 68)):
             with self.subTest(version=version):
                 legacy = getattr(native_episode_artifacts, f'LEGACY_V{version}_TEMPLATE')
                 paths = native_episode_artifacts._version_paths(f'v{version}', token)
@@ -257,7 +263,7 @@ class GameInstallTests(unittest.TestCase):
                 self.assertEqual(native_episode_artifacts._episode_layout(paths[1])[3], legacy)
                 self.assertIn(legacy, stage5_client.PRIOR_CANDIDATES)
                 self.assertTrue(session_native_cleanup.approved_candidate(legacy))
-        unknown = native_episode_artifacts._version_paths('v68', token)
+        unknown = native_episode_artifacts._version_paths('v69', token)
         with self.assertRaisesRegex(ValueError, 'unapproved'):
             native_episode_artifacts._episode_layout(unknown[1])
 

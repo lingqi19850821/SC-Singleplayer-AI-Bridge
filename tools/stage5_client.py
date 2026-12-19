@@ -4,7 +4,8 @@ from pathlib import Path
 import struct
 from tools.stage4_client import Client as BaseClient,State as BaseState,EXTRA_FIELDS as S4_EXTRA
 from tools.stage2_readprobe import ProbeError
-from tools.native_episode_artifacts import (TEMPLATE, LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
+from tools.native_episode_artifacts import (TEMPLATE, LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
+                                            LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
                                             LEGACY_V65_TEMPLATE, LEGACY_V65_NEXT_TEMPLATE,
                                             LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,
                                             LEGACY_V63_TEMPLATE, LEGACY_V63_NEXT_TEMPLATE)
@@ -21,7 +22,8 @@ class State(BaseState):
 
 ROOT=Path(__file__).resolve().parents[1]
 CANDIDATE=TEMPLATE
-PRIOR_CANDIDATES=(LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
+PRIOR_CANDIDATES=(LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
+                  LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
                   LEGACY_V65_TEMPLATE, LEGACY_V65_NEXT_TEMPLATE,
                   LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,
                   LEGACY_V63_TEMPLATE, LEGACY_V63_NEXT_TEMPLATE,
@@ -79,6 +81,7 @@ queue_not_supported_on_button'''.split()
         # Separate export. A previously installed ABI 27 DLL keeps its
         # unchanged observations and cannot receive a new selection opcode.
         self.harvest_address=None
+        self.depot_sight_address=None
         table=C.c_ubyte*(_HARVEST_HINT_OFFSET+4)
         try:
             offset=dll_export_rva('SCAPI_HarvestV1',self.dll_path,table)
@@ -87,6 +90,8 @@ queue_not_supported_on_button'''.split()
             raise
         if offset+C.sizeof(table)>image_size:raise ValueError('harvest table outside DLL')
         self.harvest_address=base+offset
+        from scapi.depot_observation import bind_depot_sight
+        bind_depot_sight(self,base,image_size,dll_export_rva)
 
     def harvest_revision(self):
         # A missed 4-byte hint is harmless. The ordinary census still runs.

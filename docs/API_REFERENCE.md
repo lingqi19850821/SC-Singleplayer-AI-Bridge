@@ -1,6 +1,6 @@
 # Python Interface Reference
 
-This reference covers the **v67 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
+This reference covers the **v68 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
 
 | Caller | Entry point and scope |
 | --- | --- |
@@ -295,15 +295,10 @@ step(self)
 Advance one logical read on the owning worker, never a second thread.
 
 ```python
-pump_events_only(self)
+pump_events_only(self, *, refresh_grades=False)
 ```
 
-Drain new journal events without any gameplay observation or action.
-
-Used only by a held session that must keep cutscene/transmission text
-flowing. It shares the normal scan's durable event cursor, so a later
-full scan never emits the same event twice. View, terrain, selection,
-resources and every native action remain untouched.
+Drain journal records using the ordinary durable cursor. Held sessions leave `refresh_grades=False` for text-only delivery. Active polling may set it to refresh confirmed own levels on upgrade completion before the next view. This does not submit a gameplay action.
 
 `@staticmethod`
 
@@ -704,7 +699,7 @@ Normalize a path for a case-insensitive identity comparison.
 inspect_game_install(executable: str | os.PathLike[str] | None=None) -> GameInstall
 ```
 
-Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v67 loader also supports a selected path.
+Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v68 loader also supports a selected path.
 
 ### GameInstall
 
@@ -736,10 +731,10 @@ mark_gatherer(row, assignment)
 Update one row in place. A gatherer uses its resource marker, a constructing SCV uses its work site, and a repairing SCV keeps its observed position and gains `repairing: true`.
 
 ```python
-attach_own_assignments(assignments, by_identity, types, eligibility)
+attach_own_assignments(assignments, by_identity, types, eligibility, *, observations=None)
 ```
 
-Join jobs only within this owned roster. Link `builder` and `construction_target`, and count mineral and gas workers at the observed return depot. Workers without a matched depot contribute to the unassigned counts.
+Join jobs only within this owned roster. Link `builder` and `construction_target`. [Timed observations](../scapi/depot_observation.py) supply the last legal count for each receiving building. Only legacy rosters derive totals and unassigned counts directly from worker rows.
 
 ### HarvestChanged
 
@@ -1208,6 +1203,14 @@ token(self, category, value)
 ```
 
 ```python
+sync_own_grades(self, owner, grades)
+has_own_profiles(self, kind, owner)
+observe_own_profiles(self, kind, owner, profiles)
+```
+
+Bind verified local-player grades and type rules to this game. A detailed knowledge lookup can return `entry.own_upgrades` with `owner_token`, the applicable `armor_upgrade`, `ground_attack_upgrade` and `air_attack_upgrade`, and optional `details` for exact learned values. Each source observation retains its own numeric level. Private rule profiles are never part of the result.
+
+```python
 observe_grade(self, owner, group_id, grade)
 ```
 
@@ -1346,7 +1349,7 @@ matches(self, kind, channel, value, profile=None)
 ```
 
 ```python
-value(self, kind, channel, grade=None, profile=None)
+value(self, kind, channel, grade=None, profile=None, *, allow_history=True)
 ```
 
 ```python
@@ -1503,6 +1506,7 @@ shielded(self, kind)
 
 ```python
 own_completed_grades(self)
+own_roster_profiles(self, kind)
 ```
 
 ```python
@@ -1717,10 +1721,10 @@ selected_own_values(reader, game_base, pointer, kind, selected)
 Shared observation and selection behavior. [Stage5](#scapistage5) supplies the active transport and overrides selected methods.
 
 ```python
-selected_panel_result(reply, knowledge=None, card=None, profiles=None, weapon_names=None, weapon_evidence=None, reused_weapons=None, commit=True, incomplete_building=False, status_text=None, work_progress=None)
+selected_panel_result(reply, knowledge=None, card=None, profiles=None, weapon_names=None, weapon_evidence=None, reused_weapons=None, commit=True, incomplete_building=False, status_text=None, work_progress=None, bind_current=True)
 ```
 
-Project current selected values and applicable learned details. A temporary owned card can leave `fully_known` in place for a known type, but cannot complete an unknown type. Only the actual selected status establishes `Unpowered`.
+Project current selected values and applicable learned details. For an older captured panel whose rules conflict with newer observations, pass `bind_current=False` to retain the learning evidence without replacing current bindings. A temporary owned card can leave `fully_known` in place for a known type, but cannot complete an unknown type. Only the actual selected status establishes `Unpowered`.
 
 ### Stage4
 
@@ -1742,7 +1746,13 @@ close(self)
 observe_view(self, *, unit_budget, text_budget_bytes=65536, encoding='cp1252')
 ```
 
-Current verified view items; explicit budget, no silent truncation.
+Current verified view items with an explicit budget and no silent truncation.
+
+```python
+refresh_own_grades(self)
+```
+
+Refresh recognized own types from a consistent completed-grade sample without changing selection. Returns `False` if the epoch or sample changed.
 
 ```python
 minimap_geometry(self)
@@ -1906,7 +1916,7 @@ Return current unit observations together with the viewport grid.
 Publishes both unit and terrain buffers in the same native request (introduced in protocol 17; current default is protocol 27).
 The default grid budget covers the complete native viewport without truncating cells; an explicit smaller budget is also accepted.
 
-The `interceptors` groups contain `count`, occupied `cells`, and `cell_counts` for cells 1 through 9 in the current camera’s 3 × 3 grid. Automatic delivery can add `trend` (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW` or `mixed`) based on fighters seen moving in both consecutive valid views. Only a strict majority of the matched movements yields a heading. On first sight, after a gap or camera change, or without comparable motion, the field is absent. A heading describes recent movement only. No per-fighter track, parent identity or target is provided. Scarabs use visible rows with `projectile="scarab"`. Neither kind requests learning. The matching bridge can also supply `larva_count` and `visible_effects`. See [campaign observations](API.md#campaign-observations).
+The `interceptors` groups contain `count`, occupied `cells`, and `cell_counts` for cells 1 through 9 in the current camera’s 3 × 3 grid. Automatic delivery can add `trend` (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW` or `mixed`) based on fighters seen moving in both consecutive valid views. Only a strict majority of the matched movements yields a heading. On first sight, after a gap or camera change, or without comparable motion, the field is absent. A heading describes recent movement only. No per-fighter track, parent identity or target is provided. Scarabs use visible rows with `projectile="scarab"`. Neither kind requests learning. The matching bridge can also supply `larva_count`, `visible_effects` and `ground_remains`. See [campaign observations](API.md#campaign-observations).
 
 ```python
 resource_sites(self, *, unit_budget, include_selected_amount=False)
@@ -1926,13 +1936,21 @@ own_units(self, *, unit_budget, text_budget_bytes, encoding)
 
 Current own entities and positions, independent of the camera.
 
-One row per reported entity. Receiving bases count workers by observed return target.
+One row per reported entity. The observation time of an individual job or receiver can predate the roster.
 Text budget counts UTF-8 label bytes in all returned rows. Unsupported
 containment positions are explicit nulls, never old coordinates.
 Larva locations are omitted while their entities/names remain present.
 With native gathering support, own gathering rows mark the resource site or null.
 On the matching bridge, `constructing` SCVs use the construction site with paired `construction_target` and `builder` tokens. `repairing` is present only while repairing. The own roster excludes Interceptors. Visible brood counts, launched fighter groups, Scarab positions and spell areas belong to the current viewport. See [observation fields](API.md#campaign-observations).
-Eligible receiving bases carry `gatherers` and the roster carries `unassigned_gatherers`, both keyed by `mineral` and `gas`.
+<a id="depot-sight"></a>
+**Nydus Canal.** In `own_units`, `nydus_peer` gives the reciprocal own `entity_token` for two linked, completed canals, or `null` when no such pair exists. Both ends must belong to the local player in the same sample. Foreign observations and older bridges omit the field. No peer position is included.
+
+**Timed observations.** With the optional `SCAPI_DepotSightV1` export, `gatherers` on each eligible receiving building starts at `{status:"unknown"}`. The center of the operable view must stay within that visible building. On entry, N counts workers assigned by their last confirmed return target for this job, including waiting workers. The exact threshold is `floor(N / 10)` real seconds and stays fixed during this visit. Zero to nine workers qualify immediately. Leaving or pausing interrupts timing and retains the last reading.
+
+- After one second of a longer observation, `total_at_least` reports the combined count rounded down to a multiple of ten, starting at 20. A previous exact reading in the same band is retained. On a band change, optional `last_exact` preserves the earlier split with its original time.
+- At the threshold, `mineral` and `gas` give separate counts as of that observation. They continue to update while centered. `observed_tick_ms` is the tick of the reported reading. An unchanged reading does not trigger a new update.
+- Worker markers can remain at the last observed resource offscreen. A marker cannot locate the worker or confirm a resource still exists. Real screen sightings and observed reassignments can revise the job without granting a new depot count. Removal, loss of eligibility or a new episode invalidates a receiver's reading.
+- Older bridges with only `SCAPI_HarvestV1` report untimed `gatherers` plus `unassigned_gatherers`. A failed timed read never falls back to these live totals.
 
 A receiving base may also report `harvest_zones` in `own_units`. Its optional `mineral` and `gas` fields are lists of polygons. Each polygon is an ordered list of world-pixel `[x,y]` vertices, closed by joining the last vertex to the first. Mineral areas connect the base to a group of touching mineral footprints. Gas strips connect it to individual gas buildings. These estimates use the latest observed resource geometry, confirmed return destinations and worker size. Missing areas are unknown. They are informational only. You decide where to build, including inside an area. This optional projection joins a successful `resource_sites` read from the same map and episode with the current owned roster. A mineral polygon encloses the base center and the corners of the connected footprints. A gas polygon covers the segment to one owned gas building. Both expand along each axis by the largest observed worker extent for that route. Coordinates describe estimated boundaries. The API does not publish worker tracks or impose any placement checks through this field.
 `bounds_px` is the inclusive left, top, right and bottom extent in pixels, or null. The field is also present on every visible unit and building, including foreign units.
@@ -1973,7 +1991,7 @@ Current own HUD resource/supply counters; free, read-only, no learning.
 remembered_buildings(self, *, limit, text_budget_bytes, cursor=None)
 ```
 
-Read previously observed buildings and their last recorded positions.
+Read previously observed enemy buildings and their last recorded positions. `relation` is `enemy`. When available, the one-based `player_slot` belongs to that sighting. Use `record_token` within this game. A live own roster instead marks buildings with `building:true`. Qualified allied and neutral view rows can carry the same flag.
 
 ```python
 selected_panel(self, ticket, *, learn_details=False, text_budget_bytes=None, encoding=None)
@@ -2510,7 +2528,7 @@ Controller-only recall input; no labels or notes are materialized.
 
 [Source](../scapi/visible_effects.py)
 
-Internal projection of rendered Dark Swarm and Psionic Storm areas. The view can contain multiple overlapping areas, including spells over empty ground.
+Internal projection of ground remains and rendered Dark Swarm and Psionic Storm areas. The view can contain multiple overlapping areas, including spells over empty ground.
 
 ```python
 bind_visible_effects(client, base, image_size)
@@ -2523,6 +2541,12 @@ read_visible_effects(client, state)
 ```
 
 Read the same viewport, epoch and publication serial. Each area has a `kind` and clipped `visible_bounds_px`. These bounds describe the rendered image. An empty list clears prior areas, `None` means unsupported, and a torn snapshot raises `EffectsChanged`.
+
+```python
+read_ground_remains(client, state)
+```
+
+Reads the optional ground table for the same viewport, epoch and serial. Each row contains `kind` and integer `x`, `y` in visible map pixels. The shared shapes are `humanoid`, `ghost_like`, `egg`, `small_building_rubble` and `large_building_rubble`. Other kinds are `broodling`, `defiler`, `drone`, `hydralisk`, `larva`, `ultralisk`, `zergling`, `dragoon`, `lurker` and `medic`. All are appearances only. An empty list clears previous traces. `None` means unsupported. An invalid or torn table raises `EffectsChanged`.
 
 ### EffectsChanged
 
@@ -2627,7 +2651,7 @@ Package marker for trusted host, maintenance and diagnostic utilities. Gameplay 
 
 [Source](../tools/build_native.py)
 
-Offline native build utilities for the host. The default bridge uses v67 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
+Offline native build utilities for the host. The default bridge uses v68 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
 
 ```python
 wide_path_literal(path)
@@ -3018,7 +3042,7 @@ read(self, address, size)
 
 [Source](../tools/stage3_client.py)
 
-Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v67 / ABI 27.
+Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v68 / ABI 27.
 
 ```python
 resolve_target(target=None)
@@ -3066,7 +3090,7 @@ request(self, op, x=0, y=0, epoch=None, selection=None, timeout=5.0, *, x2=0, y2
 
 [Source](../tools/stage4_client.py)
 
-Intermediate transport for attention settings and the single event acknowledger. The v67 client inherits these methods.
+Intermediate transport for attention settings and the single event acknowledger. The v68 client inherits these methods.
 
 ### State
 
@@ -3094,7 +3118,7 @@ Explicit development value; this does not choose a production policy.
 
 [Source](../tools/stage4_event_collector.py)
 
-Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v67 / ABI 27. Only the designated acknowledger may advance the native cursor.
+Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v68 / ABI 27. Only the designated acknowledger may advance the native cursor.
 
 ```python
 record_hash(data)
@@ -3309,7 +3333,7 @@ the whole run.
 
 [Source](../tools/stage5_client.py)
 
-Default transport for v67 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
+Default transport for v68 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
 
 ### State
 

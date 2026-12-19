@@ -1,4 +1,184 @@
 /* Standalone synthetic pool, no game executable, DLL loading, hooks or input. */
+#ifdef SCAPI_TEST_DEPOT
+/* Exercise the production UI frame sampler and operation 38. Only the game
+   address space, rendering callbacks and millisecond clock are synthetic. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
+static BYTE *fixture_address(DWORD va);
+#define AT(va) fixture_address(va)
+#include "stage5_bridge.c"
+
+#define CHECK(v) do {if(!(v)){fprintf(stderr,"line %d: %s\n",__LINE__,#v);exit(1);}} while(0)
+static DWORD tick,tiles[64*64];
+static BYTE sprites[1700][48],*home,*other;
+static int blocked;
+static DWORD WINAPI fixture_tick(void){return tick;}
+static int FAST fixture_mask(int x,int y){return blocked && x==320 && y==172;}
+static void *FAST fixture_hit(int x,int y){
+    if(x==200 && y==100)return AT(0x5b2e68);
+    if(x==1280 && y==172)return other;
+    return home;
+}
+static DWORD FAST fixture_armor(void *unit){return 0;}
+static void *FAST fixture_name(unsigned type){return NULL;}
+static BYTE *fixture_address(DWORD va){
+    if(va==0x43f2b0)return (BYTE*)fixture_mask;
+    if(va==0x4c10d0)return (BYTE*)fixture_hit;
+    if(va==0x43b220)return (BYTE*)fixture_armor;
+    if(va==0x425390)return (BYTE*)fixture_name;
+    return game+(va-0x400000u);
+}
+static BYTE *actor(DWORD slot,WORD type,int x,int y){
+    BYTE *u=AT(0x5b2e68)+slot*0x148u,*sp=sprites[slot];
+    *(BYTE**)(u+12)=sp;sp[12]=1;
+    *(short*)(sp+20)=x;*(short*)(sp+22)=y;
+    *(WORD*)(u+0x64)=type;u[0x4d]=6;u[0xa5]=slot+1;
+    *(DWORD*)(u+0xdc)=type==7?1:3;
+    return u;
+}
+static void jobs(DWORD mineral,DWORD gas){
+    DWORD i;
+    for(i=0;i<48;++i){
+        BYTE *u=actor(i,7,i?1600:200,100);
+        u[0x4d]=i<mineral?0x5a:i<mineral+gas?0x54:6;
+        *(BYTE**)(u+0x5c)=home;
+    }
+}
+static void step(DWORD delta){
+    tick+=delta;sample_lifecycle();stage4_view_sample();
+}
+static S5DepotSightRow *snapshot(void){
+    DWORD i;
+    SCAPI_State.operation=SC_OWN_OVERVIEW;SCAPI_State.expected_epoch=SCAPI_State.epoch;
+    ++SCAPI_State.serial;
+    CHECK(run_request()==SC_OK);
+    CHECK(!(SCAPI_State.own_serial&1) && SCAPI_DepotSightV1.magic==0x31534453u &&
+          SCAPI_DepotSightV1.epoch==SCAPI_State.epoch && SCAPI_DepotSightV1.operation==38 &&
+          SCAPI_DepotSightV1.serial==SCAPI_State.serial && SCAPI_HarvestV1.serial==SCAPI_State.serial);
+    for(i=0;i<SCAPI_DepotSightV1.count;++i)
+        if(SCAPI_DepotSightV1.rows[i].identity==stage5_entities[48].identity)
+            return &SCAPI_DepotSightV1.rows[i];
+    return NULL;
+}
+static void clocks(void){
+    DWORD rev,observed;
+    S5DepotSightRow *row;
+    jobs(18,4);step(0);CHECK(snapshot()->precision==0);
+    step(999);CHECK(snapshot()->precision==0);rev=SCAPI_HarvestV1.revision;
+    step(1);CHECK(SCAPI_HarvestV1.revision==rev+1);
+    row=snapshot();CHECK(row->precision==1 && row->observed_tick_ms==tick && row->total_floor==20 &&
+        !row->flags && !row->mineral && !row->gas && !row->last_exact_tick_ms);
+    observed=tick;jobs(20,4);step(500);CHECK(snapshot()->observed_tick_ms==observed);
+    jobs(30,4);step(499);CHECK(snapshot()->total_floor==30);rev=SCAPI_HarvestV1.revision;
+    step(1);CHECK(SCAPI_HarvestV1.revision==rev+1);
+    observed=tick;
+    /* No census between precision being earned and a complete camera pan. */
+    SCAPI_State.camera_x=960;jobs(0,0);step(1);row=snapshot();
+    CHECK(row->precision==2 && row->mineral==30 && row->gas==4 && row->flags==1 &&
+          row->observed_tick_ms==observed && row->last_exact_tick_ms==observed && !row->total_floor);
+    CHECK(SCAPI_DepotSightV1.count==2 && SCAPI_DepotSightV1.rows[1].precision==2 &&
+          !SCAPI_DepotSightV1.rows[1].mineral && !SCAPI_DepotSightV1.rows[1].gas);
+    SCAPI_State.camera_x=0;jobs(32,2);step(100);step(1000);
+    row=snapshot();CHECK(row->precision==2 && row->mineral==30 && row->observed_tick_ms==observed);
+    jobs(21,1);step(1);row=snapshot();
+    CHECK(row->precision==1 && row->total_floor==20 && row->flags==1 && row->mineral==30 &&
+          row->gas==4 && row->last_exact_tick_ms==observed && row->observed_tick_ms==tick);
+    jobs(2,2);step(1998);CHECK(snapshot()->precision==1);
+    step(1);row=snapshot();CHECK(row->precision==2 && row->mineral==2 && row->gas==2);
+    jobs(28,2);step(1);row=snapshot();CHECK(row->mineral==28 && row->gas==2);
+    observed=tick;rev=SCAPI_HarvestV1.revision;
+    step(5000);CHECK(snapshot()->observed_tick_ms==observed && SCAPI_HarvestV1.revision==rev);
+    /* One actual target changes, one assignment is lost, a worker walking
+       back to the resource retains only its own previous delivery link. */
+    *(BYTE**)(AT(0x5b2e68)+0x5c)=other;AT(0x5b2e68)[0x148+0x4d]=6;
+    AT(0x5b2e68)[2*0x148+0x4d]=0x55;
+    step(1);row=snapshot();CHECK(row->mineral==26 && row->gas==2);
+    puts("PASS: actual receiver, locked delay, rough bands, exact history, pan before census and revision");
+}
+static void boundaries(void){
+    DWORD observed=snapshot()->observed_tick_ms,id=snapshot()->identity;
+    S5DepotSightRow *row;
+    jobs(10,1);SCAPI_State.camera_x=32;step(1);step(6000);
+    CHECK(snapshot()->observed_tick_ms==observed);
+    SCAPI_State.camera_x=31;step(1);step(999);CHECK(snapshot()->observed_tick_ms==observed);
+    blocked=1;step(1);blocked=0;step(1);step(999);CHECK(snapshot()->observed_tick_ms==observed);
+    U32(0x653940)=1;step(1);step(9999);U32(0x653940)=0;step(1);step(999);
+    CHECK(snapshot()->observed_tick_ms==observed);
+    /* Also catch a pause noticed only by another UI clock caller. */
+    U32(0x653940)=1;sample_lifecycle();U32(0x653940)=0;step(5);step(999);
+    CHECK(snapshot()->observed_tick_ms==observed);
+    step(1);row=snapshot();CHECK(row->mineral==10 && row->gas==1 && row->observed_tick_ms==tick);
+    *(DWORD*)(home+0xdc)=5;step(1);CHECK(!snapshot());
+    *(DWORD*)(home+0xdc)=3;step(1);CHECK(!snapshot()->precision);
+    SCAPI_State.camera_x=32;step(999);SCAPI_State.camera_x=0;step(10000);step(999);
+    CHECK(!snapshot()->precision);step(1);CHECK(snapshot()->precision==2);
+    ++home[0xa5];step(1);row=snapshot();CHECK(row->identity!=id && !row->precision);
+    jobs(9,0);step(999);CHECK(!snapshot()->precision);step(1);CHECK(snapshot()->mineral==9);
+    ++SCAPI_State.epoch;SCAPI_State.camera_x=32;step(1);CHECK(!snapshot()->precision);
+    SCAPI_State.camera_x=0;step(1);CHECK(snapshot()->mineral==9);
+    *(short*)AT(0x6af898+106*8)=-1;jobs(5,0);step(1);CHECK(snapshot()->mineral==9);
+    *(short*)AT(0x6af898+106*8)=2048;step(1);CHECK(snapshot()->mineral==9);
+    *(short*)AT(0x6af898+106*8)=32;step(1);CHECK(snapshot()->mineral==5);
+    ++SCAPI_State.epoch;jobs(10,0);tick=0xffffffffu-999;step(0);step(999);
+    CHECK(snapshot()->precision==0);step(1);row=snapshot();
+    CHECK(row->precision==2 && !row->observed_tick_ms && row->flags==1);
+    puts("PASS: inclusive bounds, blocked center, pause, lift, same-slot replacement, epoch and tick wrap");
+}
+static void visibility(void){
+    S5DepotSightRow *row;
+    DWORD serial;
+    BYTE *site,*worker=AT(0x5b2e68);
+    ++SCAPI_State.epoch;jobs(0,0);step(1);step(499);snapshot();CHECK(SCAPI_DepotSightV1.count==2);
+    step(1);snapshot();CHECK(SCAPI_DepotSightV1.count==3);
+    row=SCAPI_DepotSightV1.rows;
+    CHECK(row->identity==stage5_entities[0].identity && row->flags==2 && !row->precision &&
+          !row->mineral && !row->gas && !row->observed_tick_ms && !row->last_exact_tick_ms && !row->total_floor);
+    serial=SCAPI_DepotSightV1.serial;
+    SCAPI_State.operation=SC_OBSERVE_VIEW;++SCAPI_State.serial;stage5_harvest_view();
+    CHECK(serial==SCAPI_DepotSightV1.serial);
+    sprites[0][14]=0x20;step(1);snapshot();CHECK(SCAPI_DepotSightV1.count==2);
+    sprites[0][14]=0;*(DWORD*)(AT(0x5b2e68)+0xdc)=0x41;step(1);snapshot();CHECK(SCAPI_DepotSightV1.count==2);
+    *(DWORD*)(AT(0x5b2e68)+0xdc)=1;
+    /* A mineral marker at the other camera cannot give sight of this worker. */
+    site=actor(50,176,1300,60);site[0x4c]=11;
+    worker[0x4d]=0x56;*(BYTE**)(worker+0x5c)=site;
+    step(1);snapshot();
+    CHECK(SCAPI_HarvestV1.rows[0].x==1300 && SCAPI_DepotSightV1.count==3);
+    SCAPI_State.camera_x=960;step(1);step(500);snapshot();
+    CHECK(SCAPI_HarvestV1.rows[0].x==1300 && SCAPI_DepotSightV1.count==2);
+    *(BYTE**)(site+12)=NULL;site[0x4c]=0;
+    puts("PASS: eligible worker, idle worker, hidden, loaded, off-camera and snapshot ownership");
+}
+static void capacity(void){
+    DWORD i;
+    ++SCAPI_State.epoch;SCAPI_State.camera_x=0;
+    for(i=0;i<1700;++i)if(i!=48){
+        BYTE *u=actor(i,7,1600,100);u[0x4d]=0x5a;*(BYTE**)(u+0x5c)=home;
+    }
+    step(1);step(168999);CHECK(snapshot()->total_floor==1690);
+    step(1);CHECK(snapshot()->mineral==1699 && SCAPI_HarvestV1.count==1700);
+    for(i=0;i<1700;++i)if(i!=48)actor(i,106,1600,100);
+    step(1);snapshot();CHECK(SCAPI_DepotSightV1.count==1700 && SCAPI_HarvestV1.count==1700);
+    puts("PASS: 1699 workers, uncapped wait, all 1700 depot rows");
+}
+int main(void){
+    short *edges;
+    CHECK(SCAPI_VERSION==27 && sizeof(S5Harvest)==34024 && sizeof(S5DepotSightRow)==32 &&
+          sizeof(S5DepotSight)==54420);
+    game=calloc(1,0x300000);CHECK(game);real_tick=fixture_tick;
+    U8(0x63c548)=1;U32(0x63c568)=(DWORD)tiles;U32(0x65098c)=1;
+    U32(0x6b28dc)=1;I32(0x63b310)=1;
+    SCAPI_State.width_tiles=SCAPI_State.height_tiles=64;
+    SCAPI_State.camera_max_x=1408;SCAPI_State.camera_max_y=1704;
+    SCAPI_State.view_wait_ms=500;SCAPI_State.dynamic_wait_ms=2000;
+    U32(0x6b0358+106*4)=0x1001;
+    edges=(short*)AT(0x6af898+106*8);edges[0]=edges[1]=32;edges[2]=edges[3]=31;
+    home=actor(48,106,320,172);other=actor(49,106,1280,172);
+    clocks();boundaries();visibility();capacity();
+    free(game);return 0;
+}
+#else
 #define SCAPI_STAGE4 1
 #define SCAPI_STAGE5 1
 #include "stage3_protocol.h"
@@ -17,6 +197,12 @@ static LONG scene_camera_x,scene_camera_y;
 static BYTE units[1700][0x148],sprites[1700][48];
 static DWORD tiles[256],serials[1700],chosen=9999,calls,apply_result;
 static int blocked[1700],hidden;
+static int stage5_depot_interrupted;
+#ifdef SCAPI_TEST_BOX
+static int point_on_screen(int x,int y);
+#else
+static int point_on_screen(int x,int y){return SC_NOT_ON_SCREEN;}
+#endif
 #define AT(a) (&units[0][0]+((a)-0x5b2e68))
 #define SLOT(p) ((DWORD)(((BYTE*)(p)-AT(0x5b2e68))/0x148))
 #define CHECK(v) do{if(!(v)){printf("failed line %d: %s\n",__LINE__,#v);return 1;}}while(0)
@@ -291,3 +477,4 @@ int main(void) {
     puts("PASS: simulated orders, assignment continuity, screen filtering and one real selection path per request");
     return 0;
 }
+#endif

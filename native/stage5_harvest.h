@@ -14,14 +14,6 @@ typedef struct {
 } S5Harvest;
 __declspec(dllexport) S5Harvest SCAPI_HarvestV1;
 
-static void stage5_harvest_begin(void) {
-    SCAPI_HarvestV1.magic=0x31564853u;
-    SCAPI_HarvestV1.epoch=SCAPI_State.epoch;
-    SCAPI_HarvestV1.serial=SCAPI_State.serial;
-    SCAPI_HarvestV1.operation=SCAPI_State.operation;
-    SCAPI_HarvestV1.count=0;
-}
-
 /* The target's 43966D order dispatch uses 41FEA0/420020/420140 for
    gas and 4204B0/420790/420870 for minerals. The two return orders
    share 420AC0. A worker carrying a load under another order does
@@ -132,10 +124,14 @@ static DWORD stage5_harvest_track(BYTE *u,DWORD local,DWORD identity) {
    including a departing worker in an ordinary mixed selection. Selecting,
    issuing a queued order, walking, waiting and returning alone are silent. */
 static DWORD harvest_changed,harvest_count;
+#include "stage5_depot_sight.h"
+
 static DWORD stage5_harvest_sample(BYTE *u,DWORD local,DWORD identity) {
     S5Delivery *link=&stage5_deliveries[(u-AT(0x5b2e68))/0x148u];
     DWORD old=link->kind,previous=link->depot,worker=link->worker;
     DWORD depot=stage5_harvest_track(u,local,identity);
+    if(depot && link->base && (link->kind==S5_MINERAL || link->kind==S5_GAS))
+        stage5_depot_tally(link->base,depot,link->kind);
     if(old!=link->kind || previous!=depot || (link->kind && worker!=identity))
         harvest_changed=1;
     return link->kind?1u:0u;
@@ -204,7 +200,10 @@ static void stage5_harvest_row(BYTE *u,DWORD local,DWORD identity) {
     if(!identity)return;
     if(SCAPI_State.operation==SC_OWN_OVERVIEW) {
         if(kind)depot=stage5_harvest_track(u,local,identity);
-        else if(stage5_receiving_base(u,local))kind=3;
+        else if(stage5_receiving_base(u,local)) {
+            kind=3;
+            stage5_depot_snapshot(u,identity);
+        }
     }
     if(!kind)return;
     /* Caller visits at most 1700 distinct rows in the original snapshot. */
@@ -227,6 +226,33 @@ static BYTE *stage5_screen_worker(DWORD index,DWORD local) {
     if(!valid_unit(u) || u[0x4c]!=local || track->unique!=u[0xa5] ||
        track->type!=*(WORD*)(u+0x64) || track->sprite!=(DWORD)(uintptr_t)*(BYTE**)(u+12))return NULL;
     return u;
+}
+
+static void stage5_harvest_begin(void) {
+    DWORD i,local;
+    SCAPI_HarvestV1.magic=0x31564853u;
+    SCAPI_HarvestV1.epoch=SCAPI_State.epoch;
+    SCAPI_HarvestV1.serial=SCAPI_State.serial;
+    SCAPI_HarvestV1.operation=SCAPI_State.operation;
+    SCAPI_HarvestV1.count=0;
+    if(SCAPI_State.operation!=SC_OWN_OVERVIEW)return;
+    SCAPI_DepotSightV1.magic=0x31534453u;
+    SCAPI_DepotSightV1.epoch=SCAPI_State.epoch;
+    SCAPI_DepotSightV1.serial=SCAPI_State.serial;
+    SCAPI_DepotSightV1.operation=SC_OWN_OVERVIEW;
+    SCAPI_DepotSightV1.count=0;
+    if(SCAPI_State.pause || !SCAPI_State.view_wait_ms || !SCAPI_State.dynamic_wait_ms)return;
+    /* Only the current dwell-qualified scene. Never use the resource
+       coordinates of the harvest table to infer worker visibility. */
+    local=U32(0x4f30c0);
+    for(i=0;i<scene_count;++i) {
+        BYTE *u=stage5_screen_worker(i,local);
+        DWORD id=scene_view[i].flags>>5;
+        if(u && id && !(*(DWORD*)(u+0xdc)&0x60u) && !((*(BYTE**)(u+12))[14]&0x20u)) {
+            S5DepotSightRow *row=&SCAPI_DepotSightV1.rows[SCAPI_DepotSightV1.count++];
+            memset(row,0,sizeof(*row));row->identity=id;row->flags=S5_WORKER_IN_VIEW;
+        }
+    }
 }
 
 static void stage5_harvest_view(void) {

@@ -202,6 +202,9 @@ class PanelKnowledge:
                                   (self.scope,)).fetchone()[0]
         self._names=dict(self.db.execute('SELECT kind,name FROM panel_name WHERE scope=?',(self.scope,)))
         self._public_reference_cache={}
+        self._own_snapshot = None
+        self._own_profiles = {}
+        self._own_missing = set()
         self.db.commit()
         if shared_path is not None and self.knowledge_mode == 'official_standard':
             shared_str = str(shared_path)
@@ -370,18 +373,29 @@ class PanelKnowledge:
             material['recorded_at_utc']=datetime.now(timezone.utc).isoformat()
             material.update(observation)
         payload['sources'][source]=material
-        payload['revision']=hashlib.sha256(self.canonical(payload['sources']).encode()).hexdigest()[:16]
-        notice={'token':token,'revision':payload['revision']}
-        if source=='detector_knowledge:' and effective_facts.get('detector') is True:
-            notice.update(name=effective_facts['name'],detector=True)
         with self.db:
-            self.db.execute('INSERT OR REPLACE INTO public_reference_v1 VALUES(?,?,?)',
-                            (self.scope,token,self.canonical(payload)))
-            if notice_run_ref is not None:
-                self.db.execute('INSERT INTO pending_public_reference_notice_v1 '
-                    '(identity,scope,run_ref,source,payload) VALUES(?,?,?,?,?)',
-                    (secrets.token_hex(24),self.scope,notice_run_ref,source,self.canonical(notice)))
+            notice = self._store_reference(payload, source, notice_run_ref)
         self._public_reference_cache[cache_key]=signature
+        return notice
+
+    def _store_reference(self, payload, source, notice_run_ref):
+        """Persist the revision and its delivery intent in the caller's transaction."""
+        material = payload['sources']
+        if 'own_upgrades' in payload:
+            material = {'sources': material, 'own_upgrades': payload['own_upgrades']}
+        payload['revision'] = hashlib.sha256(self.canonical(material).encode()).hexdigest()[:16]
+        token = payload['token']
+        notice = {'token': token, 'revision': payload['revision']}
+        if source == 'detector_knowledge:':
+            facts = payload['sources'][source]['facts']
+            if facts.get('detector') is True:
+                notice.update(name=facts['name'], detector=True)
+        self.db.execute('INSERT OR REPLACE INTO public_reference_v1 VALUES(?,?,?)',
+                        (self.scope, token, self.canonical(payload)))
+        if notice_run_ref is not None:
+            self.db.execute('INSERT INTO pending_public_reference_notice_v1 '
+                            '(identity,scope,run_ref,source,payload) VALUES(?,?,?,?,?)',
+                            (secrets.token_hex(24), self.scope, notice_run_ref, source, self.canonical(notice)))
         return notice
 
     @classmethod
@@ -595,7 +609,7 @@ class PanelKnowledge:
                              'ORDER BY token LIMIT ?', (self.scope,cursor or '',limit+1)).fetchall()
         entries=[]
         for key,value in rows[:limit]:
-            payload=json.loads(value)
+            payload=self._check_current_mastery(json.loads(value))
             entry={key:payload[key] for key in ('token','name','revision') if key in payload}
             sources=payload.get('sources')
             if isinstance(sources,dict) and any(
@@ -612,12 +626,107 @@ class PanelKnowledge:
             entry['detector']=True
             name=_detector_reference_name(entry)
             if name:entry['name']=name
-        return entry
+        return self._check_current_mastery(entry)
 
     def token(self, category, value):
         return panel_token(self.salt,category,value)
 
+    def sync_own_grades(self, owner, grades):
+        """Apply a coherent completed-upgrade sample, including types outside the camera."""
+        snapshot = (self.scope, owner, tuple(grades))
+        if self._own_snapshot == snapshot:
+            return
+        previous = self._own_snapshot
+        first = previous is None or previous[:2] != snapshot[:2]
+        changed = {i for i, level in enumerate(grades) if first or i >= len(previous[2])
+                   or previous[2][i] != level}
+        self.db.executemany('INSERT OR REPLACE INTO panel_grade VALUES(?,?,?,?)',
+                            [(self.scope, owner, i, grades[i]) for i in changed])
+        self._own_snapshot = snapshot
+        if first:
+            self._own_profiles.clear()
+            self._own_missing.clear()
+            for kind, channel, profile in self.db.execute(
+                    'SELECT kind,channel,profile FROM observed_panel_rule_v2 WHERE scope=? AND owner=?',
+                    (self.scope, owner)):
+                self._own_profiles.setdefault(kind, {})[channel] = json.loads(profile)
+        for kind, profiles in self._own_profiles.items():
+            if first or any(p.get('group') in changed for p in profiles.values()):
+                self._refresh_own_upgrades(kind)
+
+    def _current_owner(self, owner):
+        return self._own_snapshot is not None and self._own_snapshot[:2] == (self.scope, owner)
+
+    def has_own_profiles(self, kind, owner):
+        return self._current_owner(owner) and kind in self._own_profiles
+
+    def observe_own_profiles(self, kind, owner, profiles):
+        """Bind only the caller's checked channels. Never infer another player's levels."""
+        if not profiles or not self._current_owner(owner) or not self.name(kind):
+            return
+        known = self._own_profiles.setdefault(kind, {})
+        changed = {ch: dict(p) for ch, p in profiles.items()
+                   if ch in ('armor', 'ground_attack', 'air_attack')
+                   and type(p.get('group')) is int and known.get(ch) != p}
+        if changed:
+            self.bind_profiles(kind, owner, changed)
+            known.update(changed)
+            self._refresh_own_upgrades(kind)
+
+    def _refresh_own_upgrades(self, kind):
+        """Keep one authoritative own snapshot apart from timestamped source observations."""
+        scope, owner, grades = self._own_snapshot
+        if scope != self.scope or not self.name(kind):
+            return
+        current = {}
+        details = {}
+        for channel, profile in self._own_profiles[kind].items():
+            group = profile.get('group')
+            if type(group) is not int or not 0 <= group < len(grades):
+                continue
+            level = grades[group]
+            current[channel + '_upgrade'] = level
+            learned = self.value(kind, channel, level, profile, allow_history=False)
+            if learned is not None:
+                details[channel] = learned
+        if any(channel + '_upgrade' in current and channel not in details and 'base' in rule
+               for channel, rule in self._own_profiles[kind].items()):
+            self._own_missing.add(kind)
+        else:
+            self._own_missing.discard(kind)
+        if current:
+            current['owner_token'] = self.token('owner', owner)
+            if details:
+                current['details'] = details
+        token = self.token('type', kind)
+        row = self.db.execute('SELECT payload FROM public_reference_v1 WHERE scope=? AND token=?',
+                              (scope, token)).fetchone()
+        payload = json.loads(row[0]) if row else {'token': token, 'sources': {}}
+        if payload.get('own_upgrades', {}) == current:
+            return
+        payload['name'] = self.name(kind)
+        if current:
+            payload['own_upgrades'] = current
+        else:
+            payload.pop('own_upgrades', None)
+        self._store_reference(payload, 'own_upgrades', self.notice_run_ref)
+
+    @staticmethod
+    def _check_current_mastery(entry):
+        """A prior fully-known panel may predate an upgrade. Keep its original values."""
+        own = entry.get('own_upgrades')
+        if own and any(ch + '_upgrade' in own and ch not in own.get('details', {})
+                       for ch in ('armor', 'ground_attack', 'air_attack')):
+            for source in entry['sources'].values():
+                if source.get('owner_token') == own['owner_token']:
+                    source['facts'].pop('fully_known', None)
+        return entry
+
     def observe_grade(self, owner, group_id, grade):
+        # A completed panel can be drained after a newer coherent own snapshot.
+        # It is evidence of the numeric value at capture, not a new player level.
+        if self._current_owner(owner) and 0 <= group_id < len(self._own_snapshot[2]):
+            return
         if 0<=owner<12 and 0<=group_id<61:
             self.db.execute('INSERT OR REPLACE INTO panel_grade VALUES(?,?,?,?)',
                             (self.scope,owner,group_id,grade))
@@ -761,6 +870,8 @@ class PanelKnowledge:
             return True
         if not owned:
             return False
+        if self._own_snapshot and self._own_snapshot[0] == self.scope and kind in self._own_missing:
+            return True
         if not self.is_owned_card_known(kind):
             return True
         if (self.has_historical_nonempty_build_options(kind) and
@@ -1005,11 +1116,15 @@ class PanelKnowledge:
 
     def learn(self, kind, channel, value, profile=None):
         prof = self._profile(profile)
-        self.db.execute('INSERT OR IGNORE INTO learned_panel_v2(kind,channel,profile,grade,base,bonus) VALUES(?,?,?,?,?,?)',
+        added = self.db.execute('INSERT OR IGNORE INTO learned_panel_v2(kind,channel,profile,grade,base,bonus) VALUES(?,?,?,?,?,?)',
                         (kind,channel,prof,value['upgrade'],value['base'],value['bonus']))
         if self._shared_attached and profile is not None:
             self.db.execute('INSERT OR IGNORE INTO shared.learned_panel_v2(kind,channel,profile,grade,base,bonus) VALUES(?,?,?,?,?,?)',
                             (kind,channel,prof,value['upgrade'],value['base'],value['bonus']))
+
+        if (added.rowcount and self._own_snapshot and self._own_snapshot[0] == self.scope
+                and self._own_profiles.get(kind, {}).get(channel) == profile and profile is not None):
+            self._refresh_own_upgrades(kind)
 
     def matches(self, kind, channel, value, profile=None):
         prof = self._profile(profile)
@@ -1022,7 +1137,7 @@ class PanelKnowledge:
                                    args).fetchone() is not None
         return False
 
-    def value(self, kind, channel, grade=None, profile=None):
+    def value(self, kind, channel, grade=None, profile=None, *, allow_history=True):
         if grade is None:return None
         prof = self._profile(profile)
         args=[kind,channel,prof]
@@ -1033,6 +1148,10 @@ class PanelKnowledge:
                                 args+[grade]).fetchone()
             if row is not None:
                 return dict(zip(('base','bonus','upgrade'),row))
+        if not allow_history:
+            return None
+        # Historical details retain their own grade. They cannot certify the
+        # current level or its bonus, even if this type has been seen before.
         for schema in schemas:
             row=self.db.execute(f'SELECT base,bonus,grade FROM {schema}.learned_panel_v2 '
                                 'WHERE kind=? AND channel=? AND profile=? ORDER BY seq DESC LIMIT 1',
@@ -1531,6 +1650,10 @@ class PanelKnowledge:
                 yield
         except BaseException:
             self._names = names
+            self._public_reference_cache.clear()
+            self._own_snapshot = None
+            self._own_profiles.clear()
+            self._own_missing.clear()
             raise
 
     def learn_weapon(self, kind, channel, weapon, name, profile, evidence=None):
@@ -1626,6 +1749,8 @@ class PanelKnowledge:
         details={}
         allow_unprofiled=profiles is None
         profiles=self.profiles(kind,owner) if profiles is None else profiles
+        if self._current_owner(owner):
+            self.observe_own_profiles(kind, owner, profiles)
         for channel,group_id in groups.items():
             grade=self.grade(owner,group_id)
             # Zero is the public fallback, never an observed grade or a key

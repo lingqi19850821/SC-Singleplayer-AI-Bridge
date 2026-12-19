@@ -322,6 +322,7 @@ static void stage4_view_sample(void) {
     if(!SCAPI_State.active || observation_paused || !SCAPI_State.tile_pointer || local>=12 ||
        (!configured && !SCAPI_State.events_enabled)) {
 #ifdef SCAPI_STAGE5
+        stage5_depot_interrupted=1;
         stage5_buildings_end(now);
 #endif
         return;
@@ -347,6 +348,7 @@ static void stage4_view_sample(void) {
         if(owner==local && type<228) {
             DWORD own_id=stage5_entity_observe(u,1);
             if(type==7 || type==41 || type==64)gatherers+=stage5_harvest_sample(u,local,own_id);
+            else if(U32(0x6b0358+type*4u)&0x1000u)stage5_depot_register(u,local,own_id);
         }
 #endif
         /* Apply the existing screen-anchor cloak/burrow detection rule before
@@ -490,6 +492,7 @@ static void stage4_view_sample(void) {
         }
     }
 #ifdef SCAPI_STAGE5
+    stage5_depot_finish(now,configured);
     stage5_harvest_frame_end(gatherers);
     stage5_entity_frame_end(now);
     stage5_buildings_end(now);

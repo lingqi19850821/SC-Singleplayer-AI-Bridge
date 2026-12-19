@@ -33,10 +33,13 @@ def read_view(raw, knowledge):
     def read(address, size):
         if address == state['view_address'] and size == len(raw):
             return raw
-        if address == 0x6af898 + 37*8 and size == 8:
+        if address == 0x6b0358 + 106*4 and size == 4:
+            return struct.pack('<I', 1)
+        if address in (0x6af898 + 37*8, 0x6af898 + 106*8) and size == 8:
             return bytes(8)
         raise AssertionError((address, size))
 
+    stage._rules.read = read
     stage._client = SimpleNamespace(protocol_version=27, address=0x1000000,
                                     reader=SimpleNamespace(read=read), peek=state.copy)
     return stage.observe_view(unit_budget=1)['units'][0]
@@ -62,6 +65,20 @@ class EnemyIdentity(unittest.TestCase):
         subprocess.run([os.environ['SCAPI_TEST_TCC'], '-Wall', '-Werror', source, '-o', exe, '-luser32'],
                        cwd=self.folder, check=True, timeout=30)
         subprocess.run([exe], cwd=self.folder, check=True, timeout=10)
+        views = (self.folder / 'buildings.bin').read_bytes()
+        self.assertEqual(len(views), 4 * 4 * 80)
+        for i, relation in enumerate(('own', 'allied', 'enemy', 'neutral')):
+            with self.subTest(relation=relation):
+                samples = [read_view(views[k:k+80], self.knowledge) for k in range(i*320, (i+1)*320, 80)]
+                self.assertTrue(all(v['relation'] == relation for v in samples))
+                if relation in ('allied', 'neutral'):
+                    self.assertTrue(all(v.get('building') is True for v in samples))
+                first, pan, lifted, rebuilt = samples
+                self.assertEqual(first['entity_token'], pan['entity_token'])
+                self.assertEqual(first['entity_token'], lifted['entity_token'])
+                self.assertNotEqual(first['position'], lifted['position'])
+                self.assertEqual(lifted['position'], rebuilt['position'])
+                self.assertNotEqual(lifted['entity_token'], rebuilt['entity_token'])
         raw = (self.folder / 'view.bin').read_bytes()
         unit = read_view(raw, self.knowledge)
         self.assertEqual(unit['relation'], 'enemy')

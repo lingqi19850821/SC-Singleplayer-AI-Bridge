@@ -9,8 +9,10 @@ from types import SimpleNamespace
 import unittest
 
 from scapi.panel_knowledge import PanelKnowledge
+from scapi.panel_rules import PanelRules
 from scapi.stage4 import Stage4, _visible_spell_states
-from scapi.visible_effects import EffectsChanged, read_visible_effects
+from scapi.stage5 import Stage5
+from scapi.visible_effects import EffectsChanged, read_ground_remains, read_visible_effects
 from tools.stage5_client import Client
 
 
@@ -25,12 +27,20 @@ def packet(rows):
             + b''.join(struct.pack('<5I', *row) for row in rows))
 
 
+def ground_packet(rows):
+    return (struct.pack('<6I', 0x31524753, 4, 17, 32, 32, len(rows))
+            + b''.join(struct.pack('<3I', *row) for row in rows))
+
+
 class Snapshot:
     visible_effects_address = 0x2000
     protocol_version = 27
 
-    def __init__(self, data):
+    def __init__(self, data, ground=None):
         self.data = data
+        if ground is not None:
+            self.ground_remains_address = 0x20000
+            self.ground = ground
         self.reader = self
         self.state = state()
         self.view = b''
@@ -41,12 +51,15 @@ class Snapshot:
     def read(self, address, length):
         if address == 0x5000:
             return self.view
+        if address in (0x20000, 0x20018):
+            offset = address - self.ground_remains_address
+            return self.ground[offset:offset + length]
         offset = address - self.visible_effects_address
         return self.data[offset:offset + length]
 
 
-def stage(case, snapshot):
-    api = Stage4.__new__(Stage4)
+def stage(case, snapshot, cls=Stage4):
+    api = cls.__new__(cls)
     api._knowledge = PanelKnowledge('visible-effects-fixture')
     case.addCleanup(api._knowledge.close)
     api._client = snapshot
@@ -125,6 +138,112 @@ class TestVisibleEffects(unittest.TestCase):
                          {'status': 'rejected', 'reason': 'observation_changed_during_read'})
 
 
+class TestGroundRemains(unittest.TestCase):
+    def test_current_host_and_full_view_keep_duplicates_clear_and_skip_clicks(self):
+        rows = [(14, 671, 407), (11, 32, 32), (11, 32, 32), (2, 32, 32)]
+        snapshot = Snapshot(packet([]), ground_packet(rows))
+        snapshot.state['tile_pointer'] = 101
+        api = stage(self, snapshot, Stage5)
+        api._view_attachment = lambda reply, budget, *, units_only: {'status': 'observed'}
+        expected = [{'kind': 'defiler', 'x': 32, 'y': 32},
+                    {'kind': 'humanoid', 'x': 32, 'y': 32},
+                    {'kind': 'humanoid', 'x': 32, 'y': 32},
+                    {'kind': 'small_building_rubble', 'x': 671, 'y': 407}]
+        view = api.observe_view(unit_budget=1)
+        self.assertEqual(view['ground_remains'], expected)
+        self.assertEqual(view['units'], [])
+        self.assertEqual(view['visible_effects'], [])
+        snapshot.ground = ground_packet(rows[::-1])
+        self.assertEqual(api._observe_units(unit_budget=1)['ground_remains'], expected)
+        snapshot.ground = b''
+        click = api._read_viewport(1, None, 65536, 'cp1252', for_click=True)
+        self.assertEqual(click['status'], 'observed')
+        self.assertNotIn('ground_remains', click)
+        self.assertEqual(click['units'], [])
+        snapshot.ground = ground_packet([])
+        self.assertEqual(api.observe_view(unit_budget=1)['ground_remains'], [])
+        del snapshot.ground_remains_address
+        legacy = api.observe_view(unit_budget=1)
+        self.assertNotIn('ground_remains', legacy)
+        self.assertEqual(legacy['visible_effects'], [])
+
+    def test_malformed_outside_stale_and_torn_ground_rows_reject_observation(self):
+        row = (11, 33, 33)
+        good = ground_packet([row])
+        snapshot = Snapshot(packet([]), good)
+        for key in ('epoch', 'serial', 'completed_serial', 'view_serial', 'camera_x', 'camera_y', 'operation'):
+            with self.subTest(key=key), self.assertRaises(EffectsChanged):
+                read_ground_remains(snapshot, dict(state(), **{key: 99}))
+        api = stage(self, snapshot)
+        rejected = {'status': 'rejected', 'reason': 'observation_changed_during_read'}
+        for bad in ((0, 32, 32), (16, 32, 32), (10, 31, 32), (3, 32, 31),
+                    (3, 672, 32), (4, 32, 408), (4, 0xffffffff, 32)):
+            with self.subTest(row=bad):
+                snapshot.ground = ground_packet([row, bad])
+                self.assertEqual(api.observe_view(unit_budget=1), rejected)
+        snapshot.ground = ground_packet([row]*2500)
+        self.assertEqual(len(api.observe_view(unit_budget=1)['ground_remains']), 2500)
+        for invalid in (b'', packet([]), good[:-1], ground_packet([row]*2501)):
+            snapshot.ground = invalid
+            self.assertEqual(api.observe_view(unit_budget=1), rejected)
+        snapshot.ground = good
+        read = snapshot.read
+
+        def race(address, length):
+            data = read(address, length)
+            if address == snapshot.ground_remains_address:
+                snapshot.ground = ground_packet([])
+            return data
+
+        snapshot.read = race
+        self.assertEqual(api.observe_view(unit_budget=1), rejected)
+        self.assertEqual(api.observe_view(unit_budget=1)['ground_remains'], [])
+
+    def test_allied_neutral_buildings_use_current_relocated_flags_only(self):
+        snapshot = Snapshot(packet([]))
+        rows = [(2, 106), (4, 106), (1, 106), (3, 106), (2, 5), (4, 5),
+                (2, 110), (4, 149), (4, 157), (4, 176), (4, 177), (4, 178), (4, 188),
+                (4, 115), (2, 116), (3, 117), (1, 118)]
+        snapshot.state.update(view_address=0x5000, view_count=len(rows))
+        snapshot.view = b''.join(struct.pack('<Iii13IiiiI', 9, 60, 81, rel, 0, 0, 0, 0,
+                                 kind, 1, 0, 0, 0, 0, 0, 1, 0, -1, -1, 0)
+                                 for rel, kind in rows)
+        api = stage(self, snapshot)
+        api._view_attachment = lambda r: {'status': 'observed', 'terrain': {'cells': []}}
+        reads = []
+        flags = {106: 1, 5: 0, 110: 0x2001, 149: 0x2001, 157: 0x2001}
+
+        def read(address, size):
+            self.assertEqual(size, 4)
+            kind, offset = divmod(address - 0x8b0358, 4)
+            self.assertEqual(offset, 0)
+            reads.append(kind)
+            if kind == 115:
+                return b'\x01'
+            if kind == 116:
+                raise OSError('unavailable')
+            return struct.pack('<I', flags[kind])
+
+        api._rules.read = PanelRules(SimpleNamespace(read=read), 0x600000).read
+        units = api.observe_view(unit_budget=len(rows))['units']
+        self.assertEqual(reads, [106, 5, 110, 149, 157, 115, 116])
+        for i, unit in enumerate(units):
+            if i in (0, 1, 6, 7, 8):
+                self.assertIs(unit['building'], True)
+            else:
+                self.assertNotIn('building', unit)
+        reads.clear()
+        clicked = api._read_view(len(rows), 65536, 'cp1252', api._view_attachment, for_click=True)
+        self.assertFalse(any('building' in u for u in clicked['units']))
+        self.assertEqual(reads, [])
+        flags[106] = 0
+        self.assertNotIn('building', api.observe_view(unit_budget=len(rows))['units'][0])
+        snapshot.protocol_version = 26
+        reads.clear()
+        self.assertFalse(any('building' in u for u in api.observe_view(unit_budget=len(rows))['units']))
+        self.assertEqual(reads, [])
+
+
 @unittest.skipUnless(os.environ.get('SCAPI_TEST_TCC'), 'set SCAPI_TEST_TCC to x86 TinyCC')
 class TestNativeEffects(unittest.TestCase):
     def setUp(self):
@@ -145,17 +264,30 @@ class TestNativeEffects(unittest.TestCase):
         self.command(self.compiler, '-Wall', '-Werror', '-o', exe,
                      self.native / 'stage4_visible_effects_fixture.c', '-luser32')
         output = self.command(exe)
-        self.assertEqual(output.count('PASS:'), 3)
+        self.assertEqual(output.count('PASS:'), 4)
         data = (self.path / 'areas.bin').read_bytes()
         view = stage(self, Snapshot(data)).observe_view(unit_budget=1)
         self.assertEqual(view['visible_effects'], [
             {'kind': kind, 'visible_bounds_px': {'left': 32, 'top': 64, 'right': 34, 'bottom': 65}}
             for kind in ('dark_swarm', 'psionic_storm')])
+        snapshot = Snapshot((self.path / 'overlap.bin').read_bytes(), (self.path / 'remains.bin').read_bytes())
+        view = stage(self, snapshot).observe_view(unit_budget=1)
+        self.assertEqual(view['units'], [])
+        self.assertEqual([row['kind'] for row in view['visible_effects']], ['psionic_storm'])
+        kinds = ('broodling defiler drone egg hydralisk larva ultralisk zergling '
+                 'dragoon ghost_like humanoid lurker medic').split()
+        kinds += ['small_building_rubble'] * 3 + ['large_building_rubble'] * 3
+        expected = [{'kind': kind, 'x': 67 + i, 'y': 64} for i, kind in enumerate(kinds)]
+        expected.insert(10, dict(expected[10]))
+        self.assertEqual(view['ground_remains'], expected)
 
     def test_bind_real_pe_and_legacy_export_absence(self):
         client = Client.__new__(Client)
+        no_ground = '-DSCAPI_GroundRemainsV1=fixture_no_ground_export'
+        no_effects = '-DSCAPI_VisibleEffectsV1=fixture_no_effect_export'
         for name, flags in (('current', []), ('diagnostic', ['-DSCAPI_VISIBLE_PHASE_CANDIDATE']),
-                            ('legacy', ['-DSCAPI_VisibleEffectsV1=fixture_no_effect_export'])):
+                            ('effects_only', [no_ground]), ('ground_only', [no_effects]),
+                            ('legacy', [no_effects, no_ground])):
             client.dll_path = self.path / (name + '.dll')
             self.command(self.compiler, '-Wall', '-Werror', '-shared', *flags, self.native / 'stage5_bridge.c',
                          '-o', client.dll_path, '-luser32')
@@ -163,8 +295,16 @@ class TestNativeEffects(unittest.TestCase):
             pe = struct.unpack_from('<I', raw, 60)[0]
             size = struct.unpack_from('<I', raw, pe + 24 + 56)[0]
             client._bind_optional_tables(0x1000000, size)
-            if name == 'legacy':
+            if no_ground in flags:
+                self.assertIsNone(client.ground_remains_address)
+            else:
+                ground = client.ground_remains_address
+                self.assertGreater(ground, 0x1000000)
+            if no_effects in flags:
                 self.assertIsNone(client.visible_effects_address)
+                if no_ground not in flags:
+                    with self.assertRaisesRegex(ValueError, 'ground remains table outside DLL'):
+                        client._bind_optional_tables(0x1000000, ground - 0x1000000 + 30023)
             else:
                 address = client.visible_effects_address
                 self.assertGreater(address, 0x1000000)

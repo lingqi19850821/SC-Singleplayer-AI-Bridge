@@ -127,14 +127,25 @@ def drain_completed(api, *, encoding):
     s=completion['state'];kind=s['panel_type'];knowledge=api._knowledge
     capture_scope=f'{api._pid}:{api._creation}:{client.address}:{s["epoch"]}'
     with knowledge.observation_scope(capture_scope),knowledge.transaction():
-        knowledge.observe_armor_extra(kind,s['panel_owner'],s['panel_armor_bonus']-s['panel_armor_level'])
+        # This is a captured observation, possibly older than the live view.
+        # Learn its numbers under their original rules but never replace a
+        # conflicting verified live binding with an unsequenced replay.
+        bind_current = True
+        if s['panel_owned']:
+            bound = knowledge.profiles(kind, s['panel_owner'])
+            bind_current = all(ch not in bound or 'base' not in bound[ch] or bound[ch] == rule
+                               for ch, rule in completion['profiles'].items())
+        if bind_current:
+            knowledge.observe_armor_extra(kind,s['panel_owner'],s['panel_armor_bonus']-s['panel_armor_level'])
         result=selected_panel_result({'result':'ok','developer_after':s},knowledge,
             completion['card'],completion['profiles'],completion['weapon_names'],
             completion['weapon_evidence'],commit=False,
             incomplete_building=completion['incomplete_building'],
             status_text=completion['status_text'],
-            work_progress=completion['work_progress'])
+            work_progress=completion['work_progress'],bind_current=bind_current)
         knowledge.remember_name(kind,completion['name']);result['panel']['name']=completion['name']
+        if bind_current and s['panel_owned'] and s['panel_has_health']:
+            knowledge.observe_own_profiles(kind, s['panel_owner'], completion['profiles'])
         if not completion['incomplete_building'] and not result['panel'].get('temporary_card'):
             observe_capabilities=getattr(knowledge,'observe_unit_capabilities',None)
             if s['panel_owned'] and callable(observe_capabilities):
