@@ -10,6 +10,40 @@ from scapi.high_speed import interceptor_summary
 from scapi.player_runtime import ReadyRuntime
 from scapi.tips import TipsRuntime
 from tools import test_harvesting as fixtures
+from tools import test_observation_delivery as delivery
+
+
+class RecallDelivery(unittest.TestCase):
+    setUp = delivery.TestDelivery.setUp
+    enqueue = delivery.TestDelivery.enqueue
+    acknowledge = delivery.TestDelivery.acknowledge
+    sample = delivery.TestDelivery.sample
+
+    def observe_effects(self, tick, effects):
+        self.sample(tick, [], result=dict(status='observed', observed_tick_ms=tick, units=[],
+                    terrain={'entity_identity': 'scope_salted_entity_token'}, visible_effects=effects))
+        self.acknowledge()
+        self.assertEqual(self.confirmed['observe_view']['visible_effects'], effects)
+
+    def test_recall_overlap_expiry_blind_gap_and_recovery(self):
+        recall = {'kind': 'recall', 'visible_bounds_px': {'left': 32, 'top': 64, 'right': 34, 'bottom': 65}}
+        self.observe_effects(1, [])
+        self.observe_effects(2, [recall, recall])
+        self.assertEqual(self.records[-1]['result']['set']['/visible_effects'], [recall, recall])
+        before = len(self.records)
+        self.observe_effects(3, [recall, recall])
+        self.assertEqual(len(self.records), before)
+        self.observe_effects(4, [recall])
+        self.observe_effects(5, [])
+        self.assertEqual(self.records[-1]['result']['set']['/visible_effects'], [])
+        self.observe_effects(6, [recall])
+        self.sample(7, [], result={'status': 'unavailable', 'reason': 'paused'})
+        self.acknowledge()
+        self.assertNotIn('visible_effects', self.confirmed['observe_view'])
+        self.observe_effects(8, [recall])
+        self.runtime.run_ref = 'second'
+        self.observe_effects(9, [])
+        self.assertEqual(self.records[-1]['update'], 'replace')
 
 
 class CampaignDelivery(unittest.TestCase):

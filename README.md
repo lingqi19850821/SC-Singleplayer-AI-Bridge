@@ -2,7 +2,7 @@
 
 [English](#english) · [简体中文](#simplified-chinese) · [繁體中文](#traditional-chinese)
 
-**v68** · [Known issues](#known-issues) · [已知问题](#known-issues-zh-hans) · [已知問題](#known-issues-zh-hant)
+**v69** · [Known issues](#known-issues) · [已知问题](#known-issues-zh-hans) · [已知問題](#known-issues-zh-hant)
 
 > **Beta for original StarCraft 1.05 x86.** This repository includes the Python API, native bridge source and build and cleanup tools. Supply a host application, any required graphical interface and an AI model. Interfaces and behavior may change.
 >
@@ -44,7 +44,7 @@ Use Windows, 64-bit Python 3.12 and a complete 32-bit x86 TinyCC installation wi
 
 Select `StarCraft.exe` from a local drive using an absolute path under 260 characters. Spaces and Chinese folder names are supported. The explicit path takes precedence over `SCAPI_GAME_EXE`. The fallback is `D:/Starcraft/starcraft.exe`. If you move the game, select the executable again. `inspect_game_install(...).version_matches` is advisory.
 
-**Build in the API folder you intend to keep.** The current source builds **v68 / ABI 27**. Some v63 builds share a label but lack newer fields or selection operations. Use the Python files, bridge, loaders and cleanup tools from one revision. Check the host against that revision. These pages describe the source in this checkout.
+**Build in the API folder you intend to keep.** The current source builds **v69 / ABI 27**. Some v63 builds share a label but lack newer fields or selection operations. Use the Python files, bridge, loaders and cleanup tools from one revision. Check the host against that revision. These pages describe the source in this checkout.
 
 Replace the placeholder with the full path to `tcc.exe` and run this command from the repository root.
 
@@ -56,19 +56,19 @@ The build produces two identical DLL images and a separate loader bound to each 
 
 ```text
 build/stage5/
-  scapi_stage5_v68_selected_path.dll
-  stage5_loader_v68_selected_path.exe
-  scapi_stage5_v68_next_episode.dll
-  stage5_loader_v68_next_episode.exe
+  scapi_stage5_v69_selected_path.dll
+  stage5_loader_v69_selected_path.exe
+  scapi_stage5_v69_next_episode.dll
+  stage5_loader_v69_next_episode.exe
 ```
 
 The build refuses to overwrite a target. For a separate build use `--output-dir`. Default host discovery expects `build/stage5/`. If the host uses `build_episode_candidate` for later missions, keep the x86 compiler available through its `compiler` argument or `SCAPI_TCC`.
 
-Use `--visible-phase-diagnostic` for the optional **v50 / ABI 28** diagnostic build. The verification in `tools/session_native_cleanup.py` covers **v68 / ABI 27** and recognized `v49` and `v51`–`v67` builds. The `v50` diagnostic build is outside its scope.
+Use `--visible-phase-diagnostic` for the optional **v50 / ABI 28** diagnostic build. The verification in `tools/session_native_cleanup.py` covers **v69 / ABI 27** and recognized `v49` and `v51`–`v68` builds. The `v50` diagnostic build is outside its scope.
 
 <a id="known-issues"></a>
 
-### Known issues · v68
+### Known issues reported with v68
 
 When used with Client 0.1.0-beta.6, Host can leave the game paused after a mid-mission cutscene. Operator may start a new wait immediately after a threat wakes it. Orders can arrive late or go to the wrong selected group. Interaction gave one unrelated reply, and Tactics can make repeated wait requests when new reports arrive. See the [Client notes and recovery steps](https://github.com/lingqi19850821/SC-Singleplayer-AI-Bridge-Client#known-issues) for the conditions observed during play.
 
@@ -147,7 +147,7 @@ StarCraft 1.05 (x86) <--> 原生桥接 DLL 与事件采集器 <--> Python 接口
 
 选择本地盘符下的 `StarCraft.exe`，绝对路径短于 260 个字符，可含空格和中文。显式路径优先于 `SCAPI_GAME_EXE`，两者均未指定时使用 `D:/Starcraft/starcraft.exe`。移动游戏后重新选择一次 EXE 即可。`inspect_game_install(...).version_matches` 仅作版本提示。
 
-**在最终使用的 API 目录中编译。** 当前源码构建 **v68 / ABI 27**。部分 v63 构建虽然同名，但可能缺少新字段或选择操作。请使用同一修订的 Python 文件、原生桥、加载器与清理工具，并核对宿主是否适配。本文描述本仓库当前源码。
+**在最终使用的 API 目录中编译。** 当前源码构建 **v69 / ABI 27**。部分 v63 构建虽然同名，但可能缺少新字段或选择操作。请使用同一修订的 Python 文件、原生桥、加载器与清理工具，并核对宿主是否适配。本文描述本仓库当前源码。
 
 在仓库根目录执行以下命令，将占位符替换为 `tcc.exe` 的完整路径。
 
@@ -159,19 +159,19 @@ python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 
 ```text
 build/stage5/
-  scapi_stage5_v68_selected_path.dll
-  stage5_loader_v68_selected_path.exe
-  scapi_stage5_v68_next_episode.dll
-  stage5_loader_v68_next_episode.exe
+  scapi_stage5_v69_selected_path.dll
+  stage5_loader_v69_selected_path.exe
+  scapi_stage5_v69_next_episode.dll
+  stage5_loader_v69_next_episode.exe
 ```
 
 构建工具拒绝覆盖现有目标。另行构建可指定 `--output-dir`，宿主默认在 `build/stage5/` 查找。若宿主通过 `build_episode_candidate` 准备后续关卡，请保留 x86 编译器，通过 `compiler` 参数或 `SCAPI_TCC` 指定。
 
-使用 `--visible-phase-diagnostic` 可编译 **v50 / ABI 28** 诊断版。`tools/session_native_cleanup.py` 的还原核验支持 **v68 / ABI 27** 和已识别的 `v49`、`v51`–`v67` 版本。`v50` 诊断版不在核验范围内。
+使用 `--visible-phase-diagnostic` 可编译 **v50 / ABI 28** 诊断版。`tools/session_native_cleanup.py` 的还原核验支持 **v69 / ABI 27** 和已识别的 `v49`、`v51`–`v68` 版本。`v50` 诊断版不在核验范围内。
 
 <a id="known-issues-zh-hans"></a>
 
-### 已知问题 · v68
+### v68 实测已知问题
 
 与 Client 0.1.0-beta.6 配套使用时，Host 可能在关卡中途剧情结束后停在暂停菜单。操作组收到威胁提醒后可能立即再次等待，命令也可能下得太晚或发给误选的队伍。实测还遇到交流组一次无关回复，以及战报密集时战术组反复申请待命。详见 [Client 已知问题和临时恢复办法](https://github.com/lingqi19850821/SC-Singleplayer-AI-Bridge-Client#known-issues-zh-hans)。
 
@@ -250,7 +250,7 @@ StarCraft 1.05 (x86) <--> 原生橋接 DLL 與事件擷取器 <--> Python 介面
 
 選擇本機磁碟機上的 `StarCraft.exe`，絕對路徑須短於 260 個字元，可含空格和中文。明確指定的路徑優先於 `SCAPI_GAME_EXE`，兩者皆未指定時使用 `D:/Starcraft/starcraft.exe`。移動遊戲後再選一次 EXE 即可。`inspect_game_install(...).version_matches` 僅供版本提示。
 
-**在最終使用的 API 目錄中建置。** 目前原始碼建置 **v68 / ABI 27**。部分 v63 版本雖然同名，但可能缺少新欄位或選取操作。請使用同一修訂版的 Python 檔案、原生橋接、載入器和清理工具，並確認主機端程式相容。本文說明此儲存庫目前的原始碼。
+**在最終使用的 API 目錄中建置。** 目前原始碼建置 **v69 / ABI 27**。部分 v63 版本雖然同名，但可能缺少新欄位或選取操作。請使用同一修訂版的 Python 檔案、原生橋接、載入器和清理工具，並確認主機端程式相容。本文說明此儲存庫目前的原始碼。
 
 在儲存庫根目錄執行以下指令，將預留文字換成 `tcc.exe` 的完整路徑。
 
@@ -262,19 +262,19 @@ python tools/build_native.py --tcc "<ABSOLUTE_PATH_TO_32_BIT_TCC>"
 
 ```text
 build/stage5/
-  scapi_stage5_v68_selected_path.dll
-  stage5_loader_v68_selected_path.exe
-  scapi_stage5_v68_next_episode.dll
-  stage5_loader_v68_next_episode.exe
+  scapi_stage5_v69_selected_path.dll
+  stage5_loader_v69_selected_path.exe
+  scapi_stage5_v69_next_episode.dll
+  stage5_loader_v69_next_episode.exe
 ```
 
 建置工具拒絕覆寫現有目標。如需另外建置可指定 `--output-dir`，主機端預設在 `build/stage5/` 尋找。若主機端使用 `build_episode_candidate` 準備後續關卡，請保留 x86 編譯器，透過 `compiler` 參數或 `SCAPI_TCC` 指定。
 
-使用 `--visible-phase-diagnostic` 可建置 **v50 / ABI 28** 診斷版。`tools/session_native_cleanup.py` 的還原驗證支援 **v68 / ABI 27** 和已識別的 `v49`、`v51`–`v67` 版本。`v50` 診斷版不在驗證範圍內。
+使用 `--visible-phase-diagnostic` 可建置 **v50 / ABI 28** 診斷版。`tools/session_native_cleanup.py` 的還原驗證支援 **v69 / ABI 27** 和已識別的 `v49`、`v51`–`v68` 版本。`v50` 診斷版不在驗證範圍內。
 
 <a id="known-issues-zh-hant"></a>
 
-### 已知問題 · v68
+### v68 實測已知問題
 
 搭配 Client 0.1.0-beta.6 時，Host 可能在關卡中途劇情結束後停在暫停選單。操作組收到威脅提醒後可能立即再次等待，命令也可能下得太晚或發給誤選的隊伍。實測還遇到交流組一次無關回覆，以及戰報密集時戰術組反覆申請待命。詳見 [Client 已知問題和暫時恢復方式](https://github.com/lingqi19850821/SC-Singleplayer-AI-Bridge-Client#known-issues-zh-hant)。
 

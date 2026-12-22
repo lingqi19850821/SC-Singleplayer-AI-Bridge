@@ -12,6 +12,7 @@ from scapi.panel_knowledge import PanelKnowledge
 from scapi.panel_rules import PanelRules
 from scapi.stage4 import Stage4, _visible_spell_states
 from scapi.stage5 import Stage5
+from scapi.terrain import TERRAIN_MAGIC
 from scapi.visible_effects import EffectsChanged, read_ground_remains, read_visible_effects
 from tools.stage5_client import Client
 
@@ -19,7 +20,9 @@ from tools.stage5_client import Client
 def state():
     return dict(epoch=4, serial=17, view_serial=17, completed_serial=17, operation=15,
                 camera_x=32, camera_y=32, camera_max_x=1408, camera_max_y=1672,
-                width_tiles=64, height_tiles=64, view_count=0, executed_tick=317)
+                width_tiles=64, height_tiles=64, view_count=0, executed_tick=317,
+                state=3, raw_counter=42, tile_pointer=101, selection_generation=1, target_serial=1,
+                terrain_serial=2, terrain_bytes=104, terrain_address=0x30000)
 
 
 def packet(rows):
@@ -49,6 +52,10 @@ class Snapshot:
         return dict(self.state)
 
     def read(self, address, length):
+        if address == self.state['terrain_address']:
+            return (struct.pack('<17I', TERRAIN_MAGIC, 4, 104, 4, 42, 32, 32, 640, 376,
+                                1, 1, 1, 1, 317, 0, 0, 0)
+                    + struct.pack('<9I', 1, 1, 128, 0, 0, 0, 0, 0, 0))
         if address == 0x5000:
             return self.view
         if address in (0x20000, 0x20018):
@@ -66,7 +73,7 @@ def stage(case, snapshot, cls=Stage4):
     api._epoch = 4
     api._rules = SimpleNamespace(own_completed_grades=lambda: (0, ()),
                                  profiles=lambda *_: {}, shielded=lambda _: False)
-    api._request = lambda *a: {'result': 'ok', 'developer_after': snapshot.peek()}
+    api._request = lambda *a: {'result': 'ok', 'serial': snapshot.state['serial'], 'developer_after': snapshot.peek()}
     return api
 
 
@@ -114,7 +121,7 @@ class TestVisibleEffects(unittest.TestCase):
         for key in ('epoch', 'serial', 'completed_serial', 'view_serial', 'camera_x', 'camera_y', 'operation'):
             with self.subTest(key=key), self.assertRaises(EffectsChanged):
                 read_visible_effects(Snapshot(good), dict(state(), **{key: 99}))
-        for bad in ((3, 32, 32, 33, 33), (2, 31, 32, 40, 40), (2, 32, 31, 40, 40),
+        for bad in ((4, 32, 32, 33, 33), (3, 32, 32, 33, 408), (2, 31, 32, 40, 40), (2, 32, 31, 40, 40),
                     (1, 40, 32, 39, 33), (1, 32, 32, 672, 40), (1, 32, 32, 33, 408)):
             with self.subTest(row=bad), self.assertRaises(EffectsChanged):
                 read_visible_effects(Snapshot(packet([row, bad])), state())
@@ -122,6 +129,26 @@ class TestVisibleEffects(unittest.TestCase):
         for invalid in (b'', b'!' + good[1:], good[:-1], packet([row]*2501)):
             with self.assertRaises(EffectsChanged):
                 read_visible_effects(Snapshot(invalid), state())
+
+    def test_recall_is_a_snapshot_only_and_requires_current_camera_and_epoch(self):
+        row = (3, 671, 407, 671, 407)
+        snapshot = Snapshot(packet([row] * 2500))
+        api = stage(self, snapshot, Stage5)
+        effects = api._observe_units(unit_budget=1)['visible_effects']
+        self.assertEqual(len(effects), 2500)
+        self.assertEqual(effects[-1], {'kind': 'recall', 'visible_bounds_px':
+                         {'left': 671, 'top': 407, 'right': 671, 'bottom': 407}})
+        for key in ('epoch', 'serial', 'completed_serial', 'view_serial', 'camera_x', 'camera_y', 'operation'):
+            with self.subTest(key=key), self.assertRaises(EffectsChanged):
+                read_visible_effects(snapshot, dict(state(), **{key: 99}))
+        snapshot.data = packet([row] * 2501)
+        with self.assertRaises(EffectsChanged):
+            read_visible_effects(snapshot, state())
+        click = api._read_viewport(1, None, 65536, 'cp1252', for_click=True)
+        self.assertNotIn('visible_effects', click)
+        self.assertEqual(click['units'], [])
+        snapshot.data = packet([])
+        self.assertEqual(api._observe_units(unit_budget=1)['visible_effects'], [])
 
     def test_torn_read_rejected_in_public_view(self):
         snapshot = Snapshot(packet([(1, 32, 32, 33, 33)]))
@@ -264,7 +291,18 @@ class TestNativeEffects(unittest.TestCase):
         self.command(self.compiler, '-Wall', '-Werror', '-o', exe,
                      self.native / 'stage4_visible_effects_fixture.c', '-luser32')
         output = self.command(exe)
-        self.assertEqual(output.count('PASS:'), 4)
+        self.assertEqual(output.count('PASS:'), 5)
+        snapshot = Snapshot((self.path / 'recall.bin').read_bytes())
+        api = stage(self, snapshot, Stage5)
+        current = api.observe_view(unit_budget=1)
+        self.assertEqual(current['units'], [])
+        self.assertEqual(current['visible_effects'], api._observe_units(unit_budget=1)['visible_effects'])
+        self.assertEqual(current['visible_effects'], [
+            {'kind': kind, 'visible_bounds_px': {'left': 32, 'top': 64, 'right': 34, 'bottom': 65}}
+            for kind in ('recall', 'recall', 'psionic_storm', 'dark_swarm')])
+        snapshot.data = (self.path / 'expired.bin').read_bytes()
+        snapshot.state.update(serial=18, completed_serial=18, view_serial=18)
+        self.assertEqual(api._observe_units(unit_budget=1)['visible_effects'], [])
         data = (self.path / 'areas.bin').read_bytes()
         view = stage(self, Snapshot(data)).observe_view(unit_budget=1)
         self.assertEqual(view['visible_effects'], [

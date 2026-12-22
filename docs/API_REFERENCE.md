@@ -1,6 +1,6 @@
 # Python Interface Reference
 
-This reference covers the **v68 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
+This reference covers the **v69 / ABI 27** Python source in `scapi` and the non-test modules in `tools`. Start with [API.md](API.md) for the session lifecycle and [the integration guide](AI_INTEGRATION_GUIDE.md) for host wiring.
 
 | Caller | Entry point and scope |
 | --- | --- |
@@ -539,6 +539,8 @@ reset(self)
 
 Read recorded events through the bound journal. A historical event retains its observation time and does not establish a current sighting.
 
+For `own_under_attack` with `feedback="visible_weapon_impact"`, `weapon.name` contains the captured caption. A bound knowledge scope adds `weapon.weapon_token`. The v69 bridge recognizes the hotkey header on matching spell labels before writing the event. Existing journal entries retain their recorded text. Off-screen alerts omit the weapon.
+
 ### EventLog
 
 ```python
@@ -699,7 +701,7 @@ Normalize a path for a case-insensitive identity comparison.
 inspect_game_install(executable: str | os.PathLike[str] | None=None) -> GameInstall
 ```
 
-Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v68 loader also supports a selected path.
+Return the executable path, adjacent `save` directory and two advisory flags. `version_matches` checks the PE and version metadata. `native_loader_path_matches` compares with the canonical default path. The v69 loader also supports a selected path.
 
 ### GameInstall
 
@@ -2528,7 +2530,7 @@ Controller-only recall input; no labels or notes are materialized.
 
 [Source](../scapi/visible_effects.py)
 
-Internal projection of ground remains and rendered Dark Swarm and Psionic Storm areas. The view can contain multiple overlapping areas, including spells over empty ground.
+Internal projection of ground remains and visible Dark Swarm, Psionic Storm and Arbiter Recall graphics. The view can contain multiple overlapping areas, including spells over empty ground.
 
 ```python
 bind_visible_effects(client, base, image_size)
@@ -2540,7 +2542,7 @@ Bind the optional `SCAPI_VisibleEffectsV1` export when present. Older ABI 27 DLL
 read_visible_effects(client, state)
 ```
 
-Read the same viewport, epoch and publication serial. Each area has a `kind` and clipped `visible_bounds_px`. These bounds describe the rendered image. An empty list clears prior areas, `None` means unsupported, and a torn snapshot raises `EffectsChanged`.
+Read the same viewport, epoch and publication serial. Each row has a `kind` (`dark_swarm`, `psionic_storm` or `recall`) and clipped `visible_bounds_px`. The `left`, `top`, `right` and `bottom` edges are inclusive map pixels. These bounds describe the visible graphic. A Recall graphic alone cannot identify the caster or distinguish departure from arrival. Preserve coincident rows. v69 adds native kind 3 to the existing table. Use the matching decoder because earlier decoders reject unknown kinds. Older bridges cannot report Recall. An empty list clears prior areas, `None` means unsupported, and a torn snapshot raises `EffectsChanged`.
 
 ```python
 read_ground_remains(client, state)
@@ -2651,7 +2653,7 @@ Package marker for trusted host, maintenance and diagnostic utilities. Gameplay 
 
 [Source](../tools/build_native.py)
 
-Offline native build utilities for the host. The default bridge uses v68 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
+Offline native build utilities for the host. The default bridge uses v69 / ABI 27. The optional visible-phase diagnostic uses v50 / ABI 28.
 
 ```python
 wide_path_literal(path)
@@ -3042,7 +3044,7 @@ read(self, address, size)
 
 [Source](../tools/stage3_client.py)
 
-Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v68 / ABI 27.
+Base mailbox transport. Its Client constructor is inherited by the later transport classes. Select the [Stage5 client](#toolsstage5_client) for v69 / ABI 27.
 
 ```python
 resolve_target(target=None)
@@ -3090,7 +3092,7 @@ request(self, op, x=0, y=0, epoch=None, selection=None, timeout=5.0, *, x2=0, y2
 
 [Source](../tools/stage4_client.py)
 
-Intermediate transport for attention settings and the single event acknowledger. The v68 client inherits these methods.
+Intermediate transport for attention settings and the single event acknowledger. The v69 client inherits these methods.
 
 ### State
 
@@ -3118,7 +3120,7 @@ Explicit development value; this does not choose a production policy.
 
 [Source](../tools/stage4_event_collector.py)
 
-Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v68 / ABI 27. Only the designated acknowledger may advance the native cursor.
+Trusted host event reader. The command-line default uses Stage4. Select `tools.stage5_client.Client` explicitly for v69 / ABI 27. Only the designated acknowledger may advance the native cursor.
 
 ```python
 record_hash(data)
@@ -3333,7 +3335,7 @@ the whole run.
 
 [Source](../tools/stage5_client.py)
 
-Default transport for v68 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
+Default transport for v69 / ABI 27. It inherits `Client.__init__(self, pid, expected_path=None)` from [the base client](#toolsstage3_client). A missing optional export limits the corresponding observation or selection feature.
 
 ### State
 

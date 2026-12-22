@@ -39,7 +39,7 @@ class EpisodePaths(unittest.TestCase):
                 self.assertTrue(dll.name.startswith('scapi_'))
                 self.assertIn(self.token, dll.name)
                 self.assertNotEqual(dll.name, episode._paths('f' * 32)[1].name)
-                original = episode._version_paths('v68', self.token)
+                original = episode._version_paths('v69', self.token)
                 self.assertEqual((folder, dll, loader) == original, size <= 141)
                 for expected in ((folder, dll, loader), original):
                     self.assertEqual(episode._episode_layout(expected[1])[:3], expected)
@@ -50,8 +50,10 @@ class EpisodePaths(unittest.TestCase):
     def test_short_legacy_episode_still_requires_its_exact_template(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
-            current, prior67, prior66, prior, older, legacy = (base / f'v{v}.dll' for v in (68, 67, 66, 65, 64, 63))
+            current, prior68, prior67, prior66, prior, older, legacy = (
+                base / f'v{v}.dll' for v in (69, 68, 67, 66, 65, 64, 63))
             current.write_bytes(b'current')
+            prior68.write_bytes(b'prior68')
             prior67.write_bytes(b'prior67')
             prior66.write_bytes(b'prior66')
             prior.write_bytes(b'prior')
@@ -60,6 +62,7 @@ class EpisodePaths(unittest.TestCase):
             # Force the short-name layout without relying on the OS temp path.
             with patch.object(episode, 'EPISODE_ROOT', base), \
                     patch.object(episode, 'TEMPLATE', current), \
+                    patch.object(episode, 'LEGACY_V68_TEMPLATE', prior68), \
                     patch.object(episode, 'LEGACY_V67_TEMPLATE', prior67), \
                     patch.object(episode, 'LEGACY_V66_TEMPLATE', prior66), \
                     patch.object(episode, 'LEGACY_V65_TEMPLATE', prior), \
@@ -72,7 +75,7 @@ class EpisodePaths(unittest.TestCase):
                 loader.write_bytes((str(PureWindowsPath(dll)) + '\0').encode('utf-16le'))
                 descriptor = {'schema': episode.SCHEMA, 'identity': self.token, 'candidate': str(dll),
                               'loader': str(loader), 'loader_source': str(episode.SOURCE)}
-                for template in (legacy, older, prior, prior66, prior67, current):
+                for template in (legacy, older, prior, prior66, prior67, prior68, current):
                     descriptor['source_candidate'] = str(template)
                     (directory / 'artifact.json').write_text(json.dumps(descriptor), encoding='utf-8')
                     dll.write_bytes(template.read_bytes())
@@ -85,14 +88,14 @@ class EpisodePaths(unittest.TestCase):
     def test_fixed_loaders_require_exact_source_and_dll_path(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
-            for version in (67, 68):
+            for version in (67, 68, 69):
                 with self.subTest(version=version):
                     pairs = tuple((base / dll.name, base / loader.name)
                                   for dll, loader in getattr(episode, f'FIXED_V{version}_LOADERS'))
                     original, _ = pairs[0]
                     original.write_bytes(b'original')
-                    prefix = '' if version == 68 else 'LEGACY_V67_'
-                    field = 'CURRENT_LOADERS' if version == 68 else 'FIXED_V67_LOADERS'
+                    prefix = '' if version == 69 else f'LEGACY_V{version}_'
+                    field = 'CURRENT_LOADERS' if version == 69 else f'FIXED_V{version}_LOADERS'
                     with patch.object(episode, prefix + 'TEMPLATE', original), patch.object(episode, field, pairs):
                         for dll, loader in pairs:
                             dll.write_bytes(original.read_bytes())

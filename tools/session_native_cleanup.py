@@ -17,7 +17,8 @@ import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import struct
-from tools.native_episode_artifacts import (TEMPLATE, NEXT_TEMPLATE, LEGACY_V67_TEMPLATE,
+from tools.native_episode_artifacts import (TEMPLATE, NEXT_TEMPLATE, LEGACY_V68_TEMPLATE,
+                                            LEGACY_V68_NEXT_TEMPLATE, LEGACY_V67_TEMPLATE,
                                             LEGACY_V67_NEXT_TEMPLATE, LEGACY_V66_TEMPLATE,
                                             LEGACY_V66_NEXT_TEMPLATE, LEGACY_V65_TEMPLATE,
                                             LEGACY_V65_NEXT_TEMPLATE, LEGACY_V64_TEMPLATE,
@@ -29,6 +30,8 @@ DEFAULT_GAME = 'D:/Starcraft/starcraft.exe'
 GAME = DEFAULT_GAME
 CANDIDATE = TEMPLATE.resolve().as_posix()
 NEXT_CANDIDATE = NEXT_TEMPLATE.resolve().as_posix()
+PRIOR_V68_CANDIDATE = LEGACY_V68_TEMPLATE.resolve().as_posix()
+PRIOR_V68_NEXT_CANDIDATE = LEGACY_V68_NEXT_TEMPLATE.resolve().as_posix()
 PRIOR_V67_CANDIDATE = LEGACY_V67_TEMPLATE.resolve().as_posix()
 PRIOR_V67_NEXT_CANDIDATE = LEGACY_V67_NEXT_TEMPLATE.resolve().as_posix()
 PRIOR_V66_CANDIDATE = LEGACY_V66_TEMPLATE.resolve().as_posix()
@@ -65,7 +68,8 @@ PRIOR_V51_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_perception_fixe
 PRIOR_V51_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v51_next_episode.dll').resolve()).replace('\\', '/')
 PRIOR_V49_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_minimap_ping.dll').resolve()).replace('\\', '/')
 PRIOR_V49_NEXT_CANDIDATE = str((ROOT / 'build/stage5/scapi_stage5_v49_next_episode.dll').resolve()).replace('\\', '/')
-PRIOR_CANDIDATES = (PRIOR_V67_CANDIDATE, PRIOR_V67_NEXT_CANDIDATE,
+PRIOR_CANDIDATES = (PRIOR_V68_CANDIDATE, PRIOR_V68_NEXT_CANDIDATE,
+                    PRIOR_V67_CANDIDATE, PRIOR_V67_NEXT_CANDIDATE,
                     PRIOR_V66_CANDIDATE, PRIOR_V66_NEXT_CANDIDATE,
                     PRIOR_V65_CANDIDATE, PRIOR_V65_NEXT_CANDIDATE,
                     PRIOR_V64_CANDIDATE, PRIOR_V64_NEXT_CANDIDATE,

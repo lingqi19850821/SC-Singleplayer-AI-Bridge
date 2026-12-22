@@ -3,7 +3,7 @@
 
 /* Observe-view only. Use the game's current drawing lists, independent of
    hit testing, projectile ownership, targets and hidden spell durations. */
-enum { S4_FX_SPRITES=2500, S4_FX_SWARM=1, S4_FX_STORM=2 };
+enum { S4_FX_SPRITES=2500, S4_FX_SWARM=1, S4_FX_STORM=2, S4_FX_RECALL=3 };
 typedef struct ScapiEffectBounds {
     DWORD kind;
     LONG left,top,right,bottom;
@@ -183,22 +183,25 @@ static void stage4_effect_snapshot(void) {
         BYTE *sp;
         for(sp=heads[i];sp;sp=*(BYTE**)(sp+4)) {
             BYTE *image;
-            DWORD id,expected,offset=(DWORD)((uintptr_t)sp-(uintptr_t)pool);
+            DWORD id,expected,kind=0,offset=(DWORD)((uintptr_t)sp-(uintptr_t)pool);
             ScapiEffectBounds *row;
             if(offset>=S4_FX_SPRITES*0x24u || offset%0x24u || ++visited>S4_FX_SPRITES)return;
             if(!(sp[12]&view.mask) || (sp[14]&0x20))continue;
-            /* 1.05 flingy -> sprite -> image -> GRP:
-               7D -> 11E -> 151 Dswarm, 9D -> 153 -> 20D psiStorm. */
+            /* 1.05 sprite -> image -> GRP. Both Recall creation sites
+               (42DB3F and 42D9F9) use 17B -> 187 -> thingy\recall.grp.
+               Only the visible graphic distinguishes this effect. Never
+               infer which end, a caster, or a successful transfer. */
             id=*(WORD*)(sp+8);
-            if(id==0x11e)expected=0x151;
-            else if(id==0x153)expected=0x20d;
+            if(id==0x11e){expected=0x151;kind=S4_FX_SWARM;}
+            else if(id==0x153){expected=0x20d;kind=S4_FX_STORM;}
+            else if(id==0x17b){expected=0x187;kind=S4_FX_RECALL;}
             else if(id<sizeof(s4_remains)/sizeof(s4_remains[0]) && s4_remains[id].kind)
                 expected=s4_remains[id].image;
             else continue;
             image=*(BYTE**)(sp+0x18);
             if(!stage4_primary_drawn(sp,image) || *(WORD*)(image+8)!=expected ||
                expected!=U16(0x68be88+2u*id))continue;
-            if(id!=0x11e && id!=0x153) {
+            if(!kind) {
                 ScapiEffectBounds bounds;
                 ScapiGroundRemains *remains=ground->rows+ground->count;
                 int x,y,cx=*(short*)(sp+20),cy=*(short*)(sp+22);
@@ -213,7 +216,7 @@ static void stage4_effect_snapshot(void) {
             }
             row=table->rows+table->count;
             if(!stage4_effect_pixels(&view,image,row,NULL,NULL))continue;
-            row->kind=id==0x11e?S4_FX_SWARM:S4_FX_STORM;++table->count;
+            row->kind=kind;++table->count;
         }
     }
     table->magic=0x31454653u;

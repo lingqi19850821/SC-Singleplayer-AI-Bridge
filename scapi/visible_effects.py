@@ -11,7 +11,7 @@ _HEADER = struct.Struct('<6I')
 _ROW = struct.Struct('<5I')
 _REMAINS_ROW = struct.Struct('<3I')
 _CAPACITY = 2500  # 1.05 sprite pool, one primary image per sprite
-_KINDS = {1: 'dark_swarm', 2: 'psionic_storm'}
+_KINDS = {1: 'dark_swarm', 2: 'psionic_storm', 3: 'recall'}
 _REMAINS = {
     1: 'broodling', 2: 'defiler', 3: 'drone', 4: 'egg', 5: 'hydralisk',
     6: 'larva', 7: 'ultralisk', 8: 'zergling', 9: 'dragoon', 10: 'ghost_like',

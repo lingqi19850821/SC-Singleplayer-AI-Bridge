@@ -98,8 +98,17 @@ static int stage5_attack_generic(BYTE *u) {
     stage5_attack_notice(u,&loc);
     return 1;
 }
+/* 1.05 weapons.dat points these spells to command-card TBL entries.
+   The first byte is a hotkey only on a matching category-three label
+   with that key highlighted in its caption. Plain and localized names
+   without this structure retain their original first byte. */
+static const WORD stage5_spell_labels[130]={
+    [34]=342,[56]=377,[57]=375,[58]=381,[59]=376,[60]=378,[61]=379,
+    [83]=403,[84]=400,[101]=1265,[102]=1248,[106]=1267,[107]=1249
+};
 static DWORD stage5_weapon_label(DWORD weapon,BYTE *output,DWORD *bytes) {
     BYTE *table,*p;DWORD i,n=0,count,offset;WORD label;
+    int hotkey=0;
     if(weapon>=130)return SCAPI_EVENT_E_ARGUMENT;
     label=U16(0x6b1ca0+2u*weapon);table=*(BYTE**)AT(0x68d344);
     if(!readable(table,2))return SCAPI_EVENT_E_ARGUMENT;
@@ -108,13 +117,18 @@ static DWORD stage5_weapon_label(DWORD weapon,BYTE *output,DWORD *bytes) {
     offset=*(WORD*)(table+2u*label);
     if(offset<2u+2u*count || (uintptr_t)table+offset<(uintptr_t)table)return SCAPI_EVENT_E_ARGUMENT;
     p=table+offset;
-    /* Native weapon tooltip 4A3F1E indexes this direct stat_txt string, not
-       the command-card category header. Match PanelText's control filtering.
-       Bound the source as well as the output; a terminator is mandatory. */
+    /* Keep the existing bound on the raw string, including control bytes.
+       Inspect only bytes already validated by the current read. */
     for(i=0;i<=SCAPI_EVENT_TEXT_BYTES;++i) {
         BYTE c;if(!readable(p,i+1u))return SCAPI_EVENT_E_ARGUMENT;c=p[i];
-        if(!c){if(!n)return SCAPI_EVENT_E_ARGUMENT;*bytes=n;return SCAPI_EVENT_OK;}
+        if(!c){
+            if(!n)return SCAPI_EVENT_E_ARGUMENT;
+            if(hotkey){--n;memmove(output,output+1,n);}
+            *bytes=n;return SCAPI_EVENT_OK;
+        }
         if(i==SCAPI_EVENT_TEXT_BYTES)return SCAPI_EVENT_E_OVERSIZE;
+        if(c==1 && i>=4 && label==stage5_spell_labels[weapon] && p[1]==3 &&
+           p[0]>='a' && p[0]<='z' && p[i-2]==3 && (p[i-1]|32)==p[0])hotkey=1;
         if(c>=32 || c==9 || c==10)output[n++]=c;
     }
     return SCAPI_EVENT_E_OVERSIZE;

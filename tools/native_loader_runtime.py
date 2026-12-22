@@ -16,6 +16,8 @@ from tools.native_episode_artifacts import CURRENT_LOADERS, approved_episode_loa
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED_LOADERS = (
     *(loader for _, loader in CURRENT_LOADERS),
+    ROOT / 'build/stage5/stage5_loader_v68_selected_path.exe',
+    ROOT / 'build/stage5/stage5_loader_v68_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v67_selected_path.exe',
     ROOT / 'build/stage5/stage5_loader_v67_next_episode.exe',
     ROOT / 'build/stage5/stage5_loader_v66_selected_path.exe',

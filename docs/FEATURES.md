@@ -73,7 +73,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 - **Visible losses.** `visible_death` requires confirmed lethal damage on screen to an own or enemy unit or building. It includes a visible point except for larvae. Loading, entering fog or disappearing alone never establishes a death.
 - **Unit effects.** `visible_states` can include `locked_down`, `irradiated`, `defensive_matrix`, `stasis_field` and `plagued`. Radiation can endanger nearby units as the affected unit moves. The API supplies no hidden timer or damage radius.
 - **Ground remains.** `ground_remains` reports visible traces by appearance and map pixel, with two building rubble sizes. These screen-only graphics are nonblocking and untargetable. Current building observations are separate from the recorded enemy sightings and their player slots.
-- **Area effects.** `visible_effects` lists `dark_swarm` and `psionic_storm` independently, even on empty ground or when overlapping. `visible_bounds_px` gives the inclusive map-pixel rectangle around the visible graphic, clipped to the view. Use it as a visual clue only.
+- **Area effects.** `visible_effects` lists `dark_swarm`, `psionic_storm` and `recall` independently, even on empty ground or when overlapping. `visible_bounds_px` gives the inclusive map-pixel rectangle around the visible graphic, clipped to the view. A Recall graphic can appear at either end and gives no caster, team or confirmation that units moved. Brief effects can fall between observations.
 - **Fast units.** `projectile:"scarab"` follows ordinary position updates. A short flight can pass between samples. Launched Interceptors have no individual positions. Neither type requires learning.
 
 #### Reading the Interceptor grid
@@ -88,6 +88,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### Events and delivery receipts
 - **Durable game events (`EventLog` / `Journal`)** — Captures mission dialogue/objectives, completions, nuclear alerts, displayed HUD error messages (`ui_error`), and depleted-geyser notices (`vespene_geyser_depleted`) with sequence cursors and gap/overflow detection, without occupying the action mailbox.
+- **Visible weapon impacts.** On-screen `own_under_attack` reports `weapon.name` for visible impacts. New captures omit verified spell hotkeys, as in `Psionic Storm`. The attacker remains unidentified.
 - **Off-screen contacts.** Enemy contact must persist for `contact_wait_ms` (normally five seconds). `offscreen_non_enemy_contact` covers `allied`, `rescuable` and `neutral` contacts. Off-screen `own_under_attack` alerts include a minimap pixel, camera target and victim type when available, omit the victim ID and unseen attacker and are spaced at least two seconds apart per victim.
 - **Tips.** `TipsRuntime` unlocks guidance from observed evidence. `reference_read(query=...)` searches previously offered Tips. The flight guidance requires a visible launched fighter. A Carrier sighting alone is insufficient.
 - **Receipts.** Use `DeliveryOutbox` in order, `enqueue` → `receive` → `processed`. Confirm processing only after the recipient has handled the information. Keep receipts through reconnects.
@@ -101,10 +102,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. Native Bridge Safety, Lifecycle & Verified Unload
 
 - **Game path.** Select the original 1.05 x86 `StarCraft.exe` again after moving it. An explicit path takes precedence over `SCAPI_GAME_EXE`, then `D:/Starcraft/starcraft.exe`. `scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` is true. `inspect_game_install(...).version_matches` is advisory.
-- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v68 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
-- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v68 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
+- **Build.** `tools/build_native.py` uses local 32-bit TinyCC, locks its output directory and refuses overwrites. Each loader is bound to its DLL's full path. `build_episode_candidate` creates a fresh pair for another episode. Keep the Python package and native tools together. The default build is **v69 / ABI 27**. Older **v63 / ABI 27** builds may lack `SCAPI_HarvestV1`, `SCAPI_LarvaV1` or `SCAPI_VisibleEffectsV1`.
+- **Installation.** `prepare_loader_runtime` checks identity and access before loading. The v69 loader takes `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE` and verifies both paths. The bridge checks the image base `0x400000`, a call site, a single matching `SWarClass` window and the expected import table. A late failure can leave a resident bridge with actions disabled. If the result is uncertain, inspect the session before proceeding. Never load a second copy.
 - **Menus and exit.** `Lifecycle` checks ownership and pending actions, with a 334 ms menu interval and a 300-second save cooldown. Respect a player pause. If the cursor watcher starts, it attempts one Windows `SPI_SETCURSORS` reset when the game process exits.
-- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v68 and previous v49 and v51–v67 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
+- **Withdrawal.** Use `NativeCleanupAttempt` and `verify_native_cleanup` to check hooks, import entries and flags. Require `fully_withdrawn=True` before reporting restoration. The default protocol uses a 676-byte `ScapiState`. Verification covers 74 original code spans and 5 minimap-ping ABI spans. It recognizes v69 and previous v49 and v51–v68 candidates. The v50 / ABI 28 diagnostic build falls outside this verifier.
 - **License.** Project code is AGPL-3.0-only. See [NOTICE.md](../NOTICE.md).
 
 ---
@@ -172,7 +173,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 - **可见阵亡。** `visible_death` 只报告屏内确认受到致命伤害的己方或敌方单位和建筑。除幼虫外会附可见位置。装载、进入迷雾或消失本身都不能确认阵亡。
 - **单位特效。** `visible_states` 可含锁定 `locked_down`、辐射 `irradiated`、防御矩阵 `defensive_matrix`、静止 `stasis_field` 和瘟疫 `plagued`。辐射的危险会随携带者移动，影响附近单位。接口不提供隐藏计时和伤害半径。
 - **地面残骸。** `ground_remains` 只报告当前画面内可见的残骸外观和地图像素位置。建筑废墟分大小两种。残骸不挡路、不可点选。建筑的当前观察与敌方建筑最后目击位置和玩家编号分开提供。
-- **区域特效。** `visible_effects` 分别列出黑暗蜂群 `dark_swarm` 和心灵风暴 `psionic_storm`，空地和重叠区域也能报告。`visible_bounds_px` 是可见图像在当前画面内的外接矩形，使用地图像素，包含边缘。不能据此判断精确伤害范围。
+- **区域特效。** `visible_effects` 分别列出黑暗蜂群 `dark_swarm`、心灵风暴 `psionic_storm` 和仲裁者召回 `recall`，空地和重叠区域也能报告。`visible_bounds_px` 是可见图像在当前画面内的外接矩形，使用地图像素，包含边缘。不能据此判断精确伤害范围。召回两端可出现相同图像，无法据此确定施法者、阵营或是否传送成功。短暂特效可能出现在两次观察之间。
 - **高速单位。** 甲虫弹 `projectile:"scarab"` 随普通位置变化更新，短暂飞行可能落在两次采样之间。出击的舰载机不逐架报告坐标。两者均免学。
 
 #### 舰载机九宫格读法
@@ -187,6 +188,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### 事件与投递回执
 - **持久化游戏事件（`EventLog` / `Journal`）** —— 采集剧情字幕/任务目标、关卡结算、核弹警报、界面错误提示（`ui_error`）与瓦斯矿枯竭提示（`vespene_geyser_depleted`），自带序列号游标与溢出/断档检测，且不占用动作指令通道。
+- **屏内受击。** 己方单位在屏内可见地受击时，`own_under_attack` 通过 `weapon.name` 给出武器名称，不透露攻击者身份。新采集的技能名称去掉已核实的快捷键前缀，例如 `Psionic Storm`。
 - **屏外接触。** 敌情需持续 `contact_wait_ms`（通常为五秒）。`offscreen_non_enemy_contact` 区分友军 `allied`、可救援 `rescuable` 和中立 `neutral`。屏外 `own_under_attack` 提供小地图像素、切屏参考点及可用的受击类型，隐去受击个体编号和未见的攻击者，同一受击目标至少间隔两秒才会再报。
 - **提示。** `TipsRuntime` 根据已观察到的证据解锁提示。`reference_read(query=...)` 只搜索已提供的提示。首次看见出击的舰载机才会提示飞行位置的限制。只看到航母不会触发这条提示。
 - **回执。** `DeliveryOutbox` 的处理顺序是 `enqueue` → `receive` → `processed`。接收方处理完信息后再确认，重连时保留回执。
@@ -200,10 +202,10 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生桥接安全、生命周期与无损卸载还原
 
 - **游戏路径。** 移动游戏后，重新选择原版 1.05 x86 的 `StarCraft.exe`。优先使用显式路径，其次为 `SCAPI_GAME_EXE`，最后回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 为真。`inspect_game_install(...).version_matches` 只作提示。
-- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v68 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v68 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
+- **构建。** `tools/build_native.py` 使用本地 32 位 TinyCC，锁定输出目录并拒绝覆盖。每个加载器绑定相应 DLL 的完整路径。`build_episode_candidate` 为后续关卡生成新的一对文件。Python 包与原生工具应配套使用。当前默认构建为 **v69 / ABI 27**。部分旧版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安装。** `prepare_loader_runtime` 预检身份和访问权限。v69 加载器接收 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核对两个路径。桥接检查映像基址 `0x400000`、调用点、唯一匹配的 `SWarClass` 窗口和预期导入表。安装后期失败时，桥接可能仍驻留且禁用操作。结果不明时先检查当前会话。禁止重复加载。
 - **菜单与退出。** `Lifecycle` 核对会话归属和待处理动作，菜单操作间隔 334 毫秒，存档冷却 300 秒。须尊重玩家暂停。若光标监视器启动成功，游戏进程退出时会尝试一次 Windows `SPI_SETCURSORS` 重置。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v68 以及早期的 v49、v51–v67 候选。v50 / ABI 28 诊断版不在验证范围内。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核对挂钩、导入表项及状态标记。确认 `fully_withdrawn=True` 后才能报告已恢复。默认协议使用 676 字节的 `ScapiState`。验证器检查 74 段原始代码和 5 段小地图信号 ABI，识别 v69 以及早期的 v49、v51–v68 候选。v50 / ABI 28 诊断版不在验证范围内。
 - **许可。** 项目代码采用 AGPL-3.0-only。详见 [NOTICE.md](../NOTICE.md)。
 
 ---
@@ -271,7 +273,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 - **可見陣亡。** `visible_death` 只回報畫面內確認受到致命傷害的己方或敵方單位和建築。除幼蟲外會附可見位置。裝載、進入迷霧或消失本身都不能確認陣亡。
 - **單位特效。** `visible_states` 可含鎖定 `locked_down`、輻射 `irradiated`、防禦矩陣 `defensive_matrix`、靜止 `stasis_field` 和瘟疫 `plagued`。輻射的危險會隨攜帶者移動，影響附近單位。介面不提供隱藏計時和傷害半徑。
 - **地面殘骸。** `ground_remains` 只回報目前畫面內可見的殘骸外觀及地圖像素位置。建築廢墟分大小兩種。殘骸不擋路、不可點選。建築的目前觀察與敵方建築最後目擊位置和玩家編號分開提供。
-- **區域特效。** `visible_effects` 分別列出黑暗蜂群 `dark_swarm` 和心靈風暴 `psionic_storm`，空地和重疊區域也能回報。`visible_bounds_px` 是可見圖像在目前畫面內的外接矩形，使用地圖像素，包含邊緣。不能據此判斷精確傷害範圍。
+- **區域特效。** `visible_effects` 分別列出黑暗蜂群 `dark_swarm`、心靈風暴 `psionic_storm` 和仲裁者召回 `recall`，空地和重疊區域也能回報。`visible_bounds_px` 是可見圖像在目前畫面內的外接矩形，使用地圖像素，包含邊緣。不能據此判斷精確傷害範圍。召回兩端可出現相同圖像，無法據此確定施法者、陣營或是否傳送成功。短暫特效可能出現在兩次觀察之間。
 - **高速單位。** 甲蟲彈 `projectile:"scarab"` 隨一般位置變化更新，短暫飛行可能落在兩次取樣之間。出擊的艦載機不逐架回報座標。兩者均免學。
 
 #### 艦載機九宮格讀法
@@ -286,6 +288,7 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 
 #### 事件與投遞回執
 - **持久化遊戲事件（`EventLog` / `Journal`）** —— 擷取劇情字幕/任務目標、關卡結算、核彈警報、介面錯誤提示（`ui_error`）與瓦斯礦枯竭提示（`vespene_geyser_depleted`），內建序號游標與溢位/斷檔偵測，且不佔用動作指令通道。
+- **畫面內受擊。** 己方單位在畫面內可見地受擊時，`own_under_attack` 透過 `weapon.name` 提供武器名稱，不透露攻擊者身分。新擷取的技能名稱會去除已核實的快速鍵前綴，例如 `Psionic Storm`。
 - **畫面外接觸。** 敵情需持續 `contact_wait_ms`（通常為五秒）。`offscreen_non_enemy_contact` 區分友軍 `allied`、可救援 `rescuable` 和中立 `neutral`。畫面外 `own_under_attack` 提供小地圖像素、切換鏡頭的參考點及可用的受擊類型，隱去受擊個體編號和未見的攻擊者，同一受擊目標至少間隔兩秒才會再報。
 - **提示。** `TipsRuntime` 根據已觀察到的證據解鎖提示。`reference_read(query=...)` 只搜尋已提供的提示。首次看見出擊的艦載機才會提示飛行位置的限制。只看到航母不會觸發這條提示。
 - **回執。** `DeliveryOutbox` 的處理順序是 `enqueue` → `receive` → `processed`。接收方處理完資訊後再確認，重新連線時保留回執。
@@ -299,8 +302,8 @@ Watch the selected unit's panel to learn its capabilities. Repeated reads do not
 ### 6. 原生橋接安全、生命週期與無損卸載還原
 
 - **遊戲路徑。** 移動遊戲後，重新選取原版 1.05 x86 的 `StarCraft.exe`。優先使用明確指定的路徑，其次為 `SCAPI_GAME_EXE`，最後回退到 `D:/Starcraft/starcraft.exe`。`scapi.game_install.NATIVE_LOADER_SUPPORTS_SELECTED_PATH` 為真。`inspect_game_install(...).version_matches` 僅作提示。
-- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v68 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
-- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v68 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
+- **建置。** `tools/build_native.py` 使用本機 32 位元 TinyCC，鎖定輸出目錄並拒絕覆寫。每個載入器綁定對應 DLL 的完整路徑。`build_episode_candidate` 為後續關卡產生新的一對檔案。Python 套件與原生工具應配套使用。目前預設建置為 **v69 / ABI 27**。部分舊版 **v63 / ABI 27** 可能缺少 `SCAPI_HarvestV1`、`SCAPI_LarvaV1` 或 `SCAPI_VisibleEffectsV1`。
+- **安裝。** `prepare_loader_runtime` 預先檢查身分與存取權限。v69 載入器接受 `PID ABSOLUTE_BUILT_DLL SELECTED_GAME_EXE`，核對兩個路徑。橋接檢查映像基底位址 `0x400000`、呼叫點、唯一相符的 `SWarClass` 視窗和預期匯入表。安裝後期失敗時，橋接可能仍駐留且停用操作。結果不明時先檢查目前工作階段。禁止重複載入。
 - **選單與退出。** `Lifecycle` 核對工作階段歸屬和待處理動作，選單操作間隔 334 毫秒，存檔冷卻 300 秒。須尊重玩家暫停。若游標監視器啟動成功，遊戲程序結束時會嘗試一次 Windows `SPI_SETCURSORS` 重設。
-- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v68 及早期的 v49、v51–v67 候選。v50 / ABI 28 診斷版不在驗證範圍內。
+- **撤回。** 使用 `NativeCleanupAttempt` 和 `verify_native_cleanup` 核對掛鉤、匯入表項及狀態標記。確認 `fully_withdrawn=True` 後才能回報已恢復。預設協定使用 676 位元組的 `ScapiState`。驗證器檢查 74 段原始程式碼與 5 段小地圖訊號 ABI，識別 v69 及早期的 v49、v51–v68 候選。v50 / ABI 28 診斷版不在驗證範圍內。
 - **授權。** 專案程式碼採用 AGPL-3.0-only。詳見 [NOTICE.md](../NOTICE.md)。

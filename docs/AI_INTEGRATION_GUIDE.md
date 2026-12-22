@@ -70,18 +70,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Inspect the build error before proceeding' }
 
 The default build creates:
 
-- `build/stage5/scapi_stage5_v68_selected_path.dll`
-- the byte-identical `build/stage5/scapi_stage5_v68_next_episode.dll`
-- `build/stage5/stage5_loader_v68_selected_path.exe`
-- `build/stage5/stage5_loader_v68_next_episode.exe`
+- `build/stage5/scapi_stage5_v69_selected_path.dll`
+- the byte-identical `build/stage5/scapi_stage5_v69_next_episode.dll`
+- `build/stage5/stage5_loader_v69_selected_path.exe`
+- `build/stage5/stage5_loader_v69_next_episode.exe`
 
 For loads, restarts and mission changes, the default build also checks the paths of future episode files. If the usual names would reach 260 UTF-16 code units, the episode builder uses shorter names with the same unique identity. Use the paths returned by the builder. If you see an episode path warning, the fixed pair can still build, but a new episode would fail. Rebuild in a shorter final API directory before playing.
 
 [The builder](../tools/build_native.py) checks PE32/x86 output, refuses existing targets or a competing lock and verifies the exact DLL path embedded in each loader. A successful import and build leave the game untouched. Preserve existing files and identify the lock owner before retrying. For a clean build, use a fresh checkout at its intended location. `--output-dir` can isolate a build but does not reconfigure the default client, approved loader paths or cleanup inventory. Moving the output files breaks the path pairing.
 
-Use **v68 / ABI 27**. The two pairs share a 676-byte `ScapiState` and a 68-byte `ScapiOwnUnit`. Older v63 builds can share filenames and these same structure sizes despite differences in supported features. Build from the same source as the Python package, event decoder and cleanup verifier. This revision includes worker records for construction and repair, extra panel text roles, optional larva and area tables, and a visible-death capture site. An older decoder may reject new records. An older image can omit observations.
+Use **v69 / ABI 27**. The two pairs share a 676-byte `ScapiState` and a 68-byte `ScapiOwnUnit`. Older v63 builds can share filenames and these same structure sizes despite differences in supported features. Build from the same source as the Python package, event decoder and cleanup verifier. This revision includes worker records for construction and repair, extra panel text roles, optional larva and area tables, and a visible-death capture site. An older decoder may reject new records. An older image can omit observations.
 
-`--visible-phase-diagnostic` builds the optional **v50 / ABI 28** diagnostic transport. Keep it outside this gameplay and withdrawal procedure. The [cleanup helper](../tools/session_native_cleanup.py) recognizes v68 and earlier v49 and v51–v67 candidates for restoration checks.
+`--visible-phase-diagnostic` builds the optional **v50 / ABI 28** diagnostic transport. Keep it outside this gameplay and withdrawal procedure. The [cleanup helper](../tools/session_native_cleanup.py) recognizes v69 and earlier v49 and v51–v68 candidates for restoration checks.
 
 The next step requires a trusted host. Constructing `Stage5(pid, ...)` connects to an installed bridge, opens stores and starts background work, including a game-exit cursor reset waiter. Keep it out of import and build checks.
 
@@ -99,7 +99,7 @@ Implement these responsibilities in the host or verify that the existing host pr
 | Responsibility | Repository primitive | Host work still required |
 | --- | --- | --- |
 | Prepare native execution | [`prepare_loader_runtime`](../tools/native_loader_runtime.py) | Verify game identity/layout and installation state; preserve pre-install originals; launch and own the actual loader process. |
-| Capture events | [`StreamReader`, collector `main`](../tools/stage4_event_collector.py), [`Journal`](../tools/stage4_event_journal.py) | Match the v68 client. Manage collector startup, handshake and exit, and persist before native ACK. |
+| Capture events | [`StreamReader`, collector `main`](../tools/stage4_event_collector.py), [`Journal`](../tools/stage4_event_journal.py) | Match the v69 client. Manage collector startup, handshake and exit, and persist before native ACK. |
 | Public API | [`Stage5`](../scapi/stage5.py) | Choose stores, preserve identity and serialize access on its owning worker. |
 | Request boundary | [`ReadyRuntime`](../scapi/player_runtime.py) | Supply bound API/events/lifecycle, log, profile and run; implement model/tool transport. |
 | Automatic information | [`AutomaticInformation`, `DeliveryOutbox`](../scapi/automatic_information.py) | Schedule sampling and implement durable publisher, transport receipts and delivery effects. |
@@ -121,7 +121,7 @@ The game-exit cursor waiter uses `SPI_SETCURSORS` to reset the system pointer sc
 
 ### 4.2 Establish capture and session ownership
 
-For v68 / ABI 27, explicitly give the collector the same client class used for actions. Its standalone entry defaults to Stage4. [`tools.stage5_client.Client`](../tools/stage5_client.py) defaults to the first `selected_path` DLL. For a fixed next-episode or uniquely built candidate, bind the exact approved DLL path in each worker. Here `verified_dll` is the path used at installation, and `SCAPI_GAME_EXE` is already set to the selected game.
+For v69 / ABI 27, explicitly give the collector the same client class used for actions. Its standalone entry defaults to Stage4. [`tools.stage5_client.Client`](../tools/stage5_client.py) defaults to the first `selected_path` DLL. For a fixed next-episode or uniquely built candidate, bind the exact approved DLL path in each worker. Here `verified_dll` is the path used at installation, and `SCAPI_GAME_EXE` is already set to the selected game.
 
 ```python
 from pathlib import Path
@@ -349,7 +349,7 @@ Enabled `command_card` buttons can carry positive `cost` fields (`minerals`, `ga
 - **Eggs and buildings.** Learn Larva and ordinary Egg separately. Cancel is the normal Egg card. A live own Egg can show `panel.hatching_target` and `panel.work_progress.percent`. Read the current egg instead of carrying this target across morphs. Construction and upgrade artwork, including `finishing`, needs independent completion or cancellation evidence.
 - **Persistent facts.** Production and construction (categories 1 and 5) stay distinct from upgrades and research (categories 2 and 4). With an `official_standard` shared store, `learned_capabilities` can carry `current_mission` or `prior_mission` status and sparse `unavailable_in_current_mission` markers. Current facts take precedence. A busy panel is temporary. A research option seen on a regular card in this mission stays in learned history even after its button disappears. Historical research options still missing at the first idle observation, including after loading a save, remain under `unverified_in_current_mission.research_options` until observed here. Use the current work name and a completion event to distinguish progress from completion. Always check the enabled button and current ticket before acting.
 
-The v68 bridge recognizes both Zerg Drone mutation menus as construction menus. During a build submenu or placement, `build_sites` can report candidate locations after the normal selection observation interval. Mission permissions, current button availability, and terrain legality are separate checks. A missing or unsupported list gives no information about legal locations. Use the current `feedback.placement_grid` to check a pending placement.
+The v69 bridge recognizes both Zerg Drone mutation menus as construction menus. During a build submenu or placement, `build_sites` can report candidate locations after the normal selection observation interval. Mission permissions, current button availability, and terrain legality are separate checks. A missing or unsupported list gives no information about legal locations. Use the current `feedback.placement_grid` to check a pending placement.
 
 Legally observed building dimensions and optional Addon geometry appear as `footprint` in unit capabilities and the static knowledge reference. The footprint includes pixel and tile dimensions and the corresponding 16-pixel terrain grid size when those dimensions are known. An explicitly configured `official_standard` shared store can reuse the static geometry across missions. Current placement comes from a fresh `build_sites`, `placement_preview` or `placement_grid`.
 
@@ -384,13 +384,13 @@ Keep each `visible_death` in journal sequence, including distinct victims at the
 
 Keep `ground_remains` in the current Operator view only. Its `kind` and map-pixel `x,y` describe visible graphics. Clear on loss of sight and omit on recovery. Leave pathing, targets, deaths and historical building records independent. For building positions use the own roster's `building:true` rows, lawfully seen allied and neutral structures and the enemy history's last sighting and available `player_slot`. Preserve when a position was observed.
 
-For current viewport effects, keep `visible_states` with the affected unit. Spell overlays on an off-screen selection are unknown. Track irradiation with the affected moving unit. Keep overlapping `visible_effects` entries separate and replace them on a fresh empty list. The clipped inclusive `visible_bounds_px` of `dark_swarm` or `psionic_storm` gives no exact damage area or expiry.
+For current viewport effects, keep `visible_states` with the affected unit. Spell overlays on an off-screen selection are unknown. Track irradiation with the affected moving unit. Keep overlapping `visible_effects` entries separate and replace them on a fresh empty list. The clipped inclusive map-pixel rectangle `visible_bounds_px` of `dark_swarm`, `psionic_storm` or `recall` gives no exact area of effect or expiry. The same Recall graphic can appear at either end. Keep each visible instance, including overlaps, and avoid linking it to a caster or inferring how many units moved. Drop transient effects when a view becomes historical. A missing table or a gap between observations can hide a brief effect. Match the v69 bridge with its decoder because earlier decoders reject the added kind.
 
 `projectile:"scarab"` is a visible moving projectile. A short flight can fall between samples. Launched Interceptors use the view's `interceptors` map rather than individual tracks. For example, `{"enemy":{"count":3,"cells":[2,9],"cell_counts":[0,2,0,0,0,0,0,0,1],"trend":"SW"}}` reports two fighters at top center and one at bottom right. The recent majority movement was southwest. Read the current viewport in rows `1 2 3`, `4 5 6`, `7 8 9`. Use `cell_counts` for distribution. On an older API, `count` and `cells` give no exact split. Keep normal patch semantics, including removals. An empty map `{}` clears all groups. Automatic `trend` describes the heading of a strict majority of matched moving fighters in the last two comparable observations, or `mixed` for no majority. Missing direction is unknown. A Carrier can be outside view. Preserve legal Carrier rows and keep the flight summary separate from unit counts and targeting. Do not infer a launch from a Carrier or a hit from disappearance.
 
 `EventLog` exposes original local display text as `ui_error` and `vespene_geyser_depleted`. Ordinary story text and the separate nuclear event retain their own types. These journal records are independent of a button response's `error_text`.
 
-An `own_under_attack` alert with `offscreen=True` provides a `minimap_pixel`. A location alert for a victim wholly outside the visible viewport also provides a derived `camera_target` and may include `victim_type_name` for a known type or `victim_type_token` for an unknown type. The alert omits the individual ID. Older records may lack both type fields. Repeated location alerts are at least two real seconds apart per victim. Use current observations and tickets for actions. Qualifying visible weapon impacts keep their existing on-screen feedback.
+An `own_under_attack` alert with `offscreen=True` provides a `minimap_pixel`. A location alert for a victim wholly outside the visible viewport also provides a derived `camera_target` and may include `victim_type_name` for a known type or `victim_type_token` for an unknown type. The alert omits the individual ID. Older records may lack both type fields. Repeated location alerts are at least two real seconds apart per victim. Use current observations and tickets for actions. A visible weapon impact includes `weapon.name` and can include a knowledge token. Use the captured label as supplied. v69 removes verified command hotkeys during native capture, so a new Psionic Storm hit reads `Psionic Storm`. Older journals can still contain the original hotkey.
 
 When a knowledge revision changes, look up the type by token or name. Read `entry.own_upgrades` for the local player's completed levels. For example, `ground_attack_upgrade: 2` can coexist with a stored observation whose `details.ground_attack.upgrade` is 0. Only the former describes the current level. Use the current record's `details` for learned numbers. If missing, a stable two-second single selection can teach them. Never substitute a per-level estimate. Leave reference notifications on their normal delivery and acknowledgement path.
 
@@ -483,7 +483,7 @@ Save, restart or enter the next mission only when the user's requested gameplay 
 
 Prepare the shutdown sequence before enabling gameplay.
 
-For the current v68 / ABI 27 binding:
+For the current v69 / ABI 27 binding:
 
 1. Freeze new actions and scheduled reads. Resolve or inspect outstanding requests without replay. Disarm the verified binding, preserve any uncertainty and keep the player blocked. `finish` requests a stop. It cannot establish cleanup success.
 2. Stop the owned collector through its normal stop mechanism and await actual exit. Require matching identity/generation, successful capture stop, final durable drain, a closed journal and successful cleanup.

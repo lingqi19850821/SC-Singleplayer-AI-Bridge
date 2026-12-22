@@ -4,7 +4,8 @@ from pathlib import Path
 import struct
 from tools.stage4_client import Client as BaseClient,State as BaseState,EXTRA_FIELDS as S4_EXTRA
 from tools.stage2_readprobe import ProbeError
-from tools.native_episode_artifacts import (TEMPLATE, LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
+from tools.native_episode_artifacts import (TEMPLATE, LEGACY_V68_TEMPLATE, LEGACY_V68_NEXT_TEMPLATE,
+                                            LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
                                             LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
                                             LEGACY_V65_TEMPLATE, LEGACY_V65_NEXT_TEMPLATE,
                                             LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,
@@ -22,7 +23,8 @@ class State(BaseState):
 
 ROOT=Path(__file__).resolve().parents[1]
 CANDIDATE=TEMPLATE
-PRIOR_CANDIDATES=(LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
+PRIOR_CANDIDATES=(LEGACY_V68_TEMPLATE, LEGACY_V68_NEXT_TEMPLATE,
+                  LEGACY_V67_TEMPLATE, LEGACY_V67_NEXT_TEMPLATE,
                   LEGACY_V66_TEMPLATE, LEGACY_V66_NEXT_TEMPLATE,
                   LEGACY_V65_TEMPLATE, LEGACY_V65_NEXT_TEMPLATE,
                   LEGACY_V64_TEMPLATE, LEGACY_V64_NEXT_TEMPLATE,

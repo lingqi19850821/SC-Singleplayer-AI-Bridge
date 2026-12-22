@@ -88,6 +88,53 @@ static int test_areas(void) {
     puts("PASS: empty-ground areas, clipping, transparency, fog, UI, overlap, expiry, pool bounds");
     return 0;
 }
+static int test_recall(void) {
+    BYTE **heads=(BYTE**)AT(0x59e080),*a,*b,*im,*storm,*swarm;
+    ScapiEffectTable *t=&SCAPI_VisibleEffectsV1;
+    FILE *output;
+    a=make_sprite(0,0x17b,0x187,30,64);im=*(BYTE**)(a+0x18);
+    b=make_sprite(1,0x17b,0x187,30,64);
+    storm=make_sprite(2,0x153,0x20d,30,64);
+    swarm=make_sprite(3,0x11e,0x151,30,64);
+    CHECK(stage4_view()==SC_OK && t->magic && !t->count);
+    heads[2]=a;*(BYTE**)(a+4)=b;*(BYTE**)(b+4)=storm;*(BYTE**)(storm+4)=swarm;
+    CHECK(stage4_view()==SC_OK && !SCAPI_State.view_count && t->count==4);
+    CHECK(t->rows[0].kind==3 && t->rows[1].kind==3 && t->rows[2].kind==2 && t->rows[3].kind==1);
+    CHECK(t->rows[0].left==32 && t->rows[0].right==34 && t->rows[0].top==64 && t->rows[0].bottom==65);
+    CHECK(!SCAPI_GroundRemainsV1.count);
+    output=fopen("recall.bin","wb");
+    CHECK(output && fwrite(t,1,104,output)==104);CHECK(!fclose(output));
+    *(BYTE**)(a+4)=NULL;
+    /* The rendered image, not a unit, command or sprite slot, is required. */
+    a[12]=2;stage4_effect_snapshot();CHECK(!t->count);a[12]=1;
+    a[14]=0x20;stage4_effect_snapshot();CHECK(!t->count);a[14]=0;
+    im[0xc]=0x40;stage4_effect_snapshot();CHECK(!t->count);im[0xc]=0;
+    U16(0x68be88+2*0x17b)=0x186;stage4_effect_snapshot();CHECK(!t->count);
+    U16(0x68be88+2*0x17b)=0x187;
+    *(WORD*)(im+8)=0x186;stage4_effect_snapshot();CHECK(!t->count);*(WORD*)(im+8)=0x187;
+    *(BYTE**)(a+0x20)=NULL;stage4_effect_snapshot();CHECK(!t->count);*(BYTE**)(a+0x20)=im;
+    *(BYTE**)(im+0x3c)=b;stage4_effect_snapshot();CHECK(!t->count);*(BYTE**)(im+0x3c)=a;
+    blocked_from=0;stage4_effect_snapshot();CHECK(!t->count);
+    blocked_from=1;stage4_effect_snapshot();CHECK(t->count==1 && t->rows[0].right==32);
+    blocked_from=640;
+    image_for(a,0,0x187,27,64);stage4_effect_snapshot();CHECK(!t->count);
+    image_for(a,0,0x187,60,64);tiles[2*64+1]=1;stage4_effect_snapshot();
+    CHECK(t->count==1 && t->rows[0].left==64 && t->rows[0].right==64 && t->rows[0].bottom==64);
+    tiles[2*64+2]=1;stage4_effect_snapshot();CHECK(!t->count);
+    tiles[2*64+1]=tiles[2*64+2]=0;
+    SCAPI_State.camera_x=64;stage4_effect_snapshot();CHECK(!t->count && t->camera_x==64);
+    SCAPI_State.camera_x=32;
+    image_for(a,0,0x187,669,407);stage4_effect_snapshot();
+    CHECK(t->count==1 && t->rows[0].left==671 && t->rows[0].right==671 &&
+          t->rows[0].top==407 && t->rows[0].bottom==407);
+    heads[2]=NULL;++SCAPI_State.serial;
+    CHECK(stage4_view()==SC_OK && t->magic && !t->count && t->serial==18);
+    output=fopen("expired.bin","wb");
+    CHECK(output && fwrite(t,1,24,output)==24);CHECK(!fclose(output));
+    SCAPI_State.serial=17;
+    puts("PASS: Recall overlap, clipping, fog, UI, camera change, invalid images and expiry");
+    return 0;
+}
 static int test_remains(void) {
     static const WORD pairs[][2]={
         {134,7},{139,16},{141,20},{143,24},{147,32},{150,37},{158,53},
@@ -242,5 +289,5 @@ int main(void) {
     SCAPI_State.view_wait_ms=500;SCAPI_State.dynamic_wait_ms=2000;
     SCAPI_State.tile_pointer=(DWORD)(uintptr_t)tiles;
     U32(0x65098c)=1;U32(0x6b28dc)=1;U32(0x63b310)=376;
-    return test_areas() || test_remains() || test_units() || test_scarab();
+    return test_areas() || test_recall() || test_remains() || test_units() || test_scarab();
 }
